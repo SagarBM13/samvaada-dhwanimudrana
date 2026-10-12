@@ -1,0 +1,72 @@
+export type Speaker = "YOU" | "OTHER";
+export type AudioSource = "microphone" | "system_audio";
+
+export type SessionStatus =
+  | "INITIALIZING"
+  | "RECORDING"
+  | "PAUSED"
+  | "INTERRUPTED"
+  | "RECOVERING"
+  | "FINALIZING"
+  | "COMPLETED"
+  | "FAILED";
+
+export interface SessionRecord {
+  session_id: string;
+  status: string;
+  started_at: number;
+  ended_at?: number;
+  has_meeting_audio: boolean;
+  duration_sec?: number;
+  chunk_count?: number;
+  live_segment_count?: number;
+}
+
+export interface TranscriptSegment {
+  segment_id: string;
+  session_id: string;
+  source: AudioSource;
+  start_time_sec: number;
+  end_time_sec?: number;
+  text: string;
+  is_final: boolean;
+  model_id?: string;
+}
+
+export interface AudioDevice {
+  id: string;
+  name: string;
+  source: AudioSource;
+  is_default: boolean;
+}
+
+export type EngineStatus = "idle" | "loading" | "ready" | "transcribing" | "error";
+
+export interface ModelProgress {
+  percent: number;
+  file?: string;
+}
+
+export interface InferencePerf {
+  inferenceMs: number;
+  backend: string;
+  audioWindowSec: number;
+  newChars: number;
+}
+
+export interface TimestampedChunk {
+  text: string;
+  timestamp: [number, number];
+}
+
+export interface CaptureStatusResponse {
+  mic: string;
+  system: string;
+}
+
+export interface StartCaptureResult {
+  mic_started: boolean;
+  mic_error?: string;
+  system_started: boolean;
+  system_error?: string;
+}

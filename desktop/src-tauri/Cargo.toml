@@ -1,0 +1,83 @@
+[package]
+name = "meeting-recorder"
+version = "0.1.0"
+description = "Cross-platform desktop meeting recorder with local STT"
+authors = ["Napses"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "meeting_recorder_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# SQLite — bundled so no system lib required
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Async runtime (Tauri 2 uses tokio internally)
+tokio = { version = "1", features = ["full"] }
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Unique IDs
+uuid = { version = "1", features = ["v4"] }
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+# Cross-platform audio input (microphone)
+cpal = "0.15"
+
+# Local Whisper STT (wraps whisper.cpp, Metal-accelerated on macOS)
+whisper-rs = "0.14"
+
+# HTTP client for model download
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
+
+# Platform-specific system audio
+[target.'cfg(target_os = "macos")'.dependencies]
+# ScreenCaptureKit bindings (macOS 12.3+)
+screencapturekit = "0.3"
+core-foundation = "0.10"
+# AVFoundation mic permission check (already transitive; listed here for direct use)
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString"] }
+block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# WASAPI loopback via windows-rs
+windows = { version = "0.58", features = [
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Threading",
+  "Win32_Foundation",
+] }
+
+[features]
+default = []
+
+[profile.dev]
+# Faster dev builds
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

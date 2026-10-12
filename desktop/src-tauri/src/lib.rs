@@ -1,0 +1,81 @@
+mod commands;
+mod session;
+mod storage;
+mod audio;
+mod recovery;
+mod stt;
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info"),
+    ).init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("Failed to resolve app data dir");
+            std::fs::create_dir_all(&app_data_dir)?;
+
+            // Initialize SQLite database
+            let db_path = app_data_dir.join("meeting-recorder.db");
+            let db = storage::Database::open(&db_path)
+                .expect("Failed to open database");
+
+            // Run startup recovery: detect interrupted sessions
+            let recovered = recovery::check_interrupted_sessions(&db)
+                .unwrap_or_default();
+            if !recovered.is_empty() {
+                log::info!(
+                    "Recovery: found {} interrupted session(s)",
+                    recovered.len()
+                );
+            }
+
+            app.manage(db);
+            app.manage(audio::AudioCaptureManager::new());
+            app.manage(std::sync::Arc::new(stt::SttProcessor::new()));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::session::cmd_create_session,
+            commands::session::cmd_update_session_status,
+            commands::session::cmd_update_session_stats,
+            commands::session::cmd_get_session,
+            commands::session::cmd_list_sessions,
+            commands::session::cmd_delete_session,
+            commands::session::cmd_find_interrupted_session,
+            commands::audio_chunks::cmd_append_audio_chunk,
+            commands::audio_chunks::cmd_load_audio_chunks,
+            commands::audio_chunks::cmd_get_max_seq_num,
+            commands::audio_chunks::cmd_delete_processed_chunks,
+            commands::audio_chunks::cmd_estimate_session_duration,
+            commands::transcript::cmd_save_transcript_segment,
+            commands::transcript::cmd_save_transcript_segments,
+            commands::transcript::cmd_get_transcript_segments,
+            commands::transcript::cmd_clear_transcript_segments,
+            commands::capture::cmd_start_capture,
+            commands::capture::cmd_stop_capture,
+            commands::capture::cmd_list_audio_devices,
+            commands::capture::cmd_get_capture_status,
+            commands::export::cmd_export_transcript,
+            commands::export::cmd_export_audio,
+            commands::permissions::cmd_check_system_audio_permission,
+            commands::permissions::cmd_request_system_audio_permission,
+            commands::permissions::cmd_open_permission_settings,
+            commands::permissions::cmd_check_mic_permission,
+            commands::permissions::cmd_request_mic_permission,
+            commands::permissions::cmd_open_mic_settings,
+            commands::stt::cmd_stt_setup,
+            commands::stt::cmd_poll_stt_segments,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

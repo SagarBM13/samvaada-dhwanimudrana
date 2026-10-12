@@ -1,0 +1,127 @@
+.perm-banner {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  border: 1px solid transparent;
+}
+
+.perm-banner--error {
+  background: #fff1f0;
+  border-color: #ffa39e;
+}
+
+.perm-banner--warn {
+  background: #fffbe6;
+  border-color: #ffe58f;
+}
+
+@media (prefers-color-scheme: dark) {
+  .perm-banner--error {
+    background: #2d1b1b;
+    border-color: #a61d24;
+  }
+  .perm-banner--warn {
+    background: #2b2111;
+    border-color: #7c5914;
+  }
+}
+
+.perm-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.perm-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.perm-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #cf1322;
+}
+
+.perm-banner--warn .perm-title {
+  color: #874d00;
+}
+
+@media (prefers-color-scheme: dark) {
+  .perm-title {
+    color: #ff7875;
+  }
+  .perm-banner--warn .perm-title {
+    color: #ffc53d;
+  }
+}
+
+.perm-message {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.85;
+}
+
+.perm-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.perm-steps li {
+  margin-bottom: 2px;
+}
+
+.perm-code {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .perm-code {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+
+.perm-muted {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.perm-btn {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid #d9363e;
+  background: transparent;
+  color: #cf1322;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.perm-btn:hover {
+  background: #ff4d4f22;
+}
+
+@media (prefers-color-scheme: dark) {
+  .perm-btn {
+    border-color: #a61d24;
+    color: #ff7875;
+  }
+  .perm-btn:hover {
+    background: #ff4d4f22;
+  }
+}

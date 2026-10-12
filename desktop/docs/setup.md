@@ -1,0 +1,113 @@
+# Setup Guide — Meeting Recorder Desktop
+
+## Prerequisites
+
+### All platforms
+
+| Requirement | Version | Notes |
+|---|---|---|
+| Node.js | ≥ 22 | Use `nvm` to match the project `.nvmrc` |
+| npm | ≥ 9 | Bundled with Node |
+| Rust | ≥ 1.77 | Install via rustup |
+
+### Install Rust
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup update stable
+```
+
+### macOS
+
+- Xcode Command Line Tools: `xcode-select --install`
+- macOS 12.3+ for ScreenCaptureKit system audio capture
+- Grant Screen & System Audio Recording permission when prompted (System Settings → Privacy & Security)
+
+### Linux
+
+- `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`
+- PipeWire or PulseAudio for system audio capture
+
+```bash
+# Ubuntu/Debian
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev
+
+# Fedora
+sudo dnf install webkit2gtk4.1-devel gtk3-devel \
+  libayatana-appindicator-gtk3-devel librsvg2-devel
+```
+
+### Windows
+
+- Visual Studio Build Tools (C++ workload) or Visual Studio 2022
+- Windows 10 v1903+ for WASAPI loopback
+
+## Development
+
+```bash
+# From transcript/desktop/
+npm install
+npm run tauri:dev
+```
+
+This starts the Vite dev server (port 1420) and launches the Tauri window.
+Hot reload works for the React frontend; Rust changes require a rebuild.
+
+## Build
+
+```bash
+npm run tauri:build
+```
+
+Output:
+- macOS: `src-tauri/target/release/bundle/macos/Meeting Recorder.app`
+  and `.dmg`
+- Linux: `.deb`, `.rpm`, and `.AppImage` in `src-tauri/target/release/bundle/`
+- Windows: `.msi` and `.exe` in `src-tauri/target/release/bundle/`
+
+## Tests
+
+```bash
+# TypeScript unit tests (no Rust required)
+npm test
+
+# Watch mode
+npm run test:watch
+```
+
+Rust tests are run from the `src-tauri/` directory:
+```bash
+cd src-tauri && cargo test
+```
+
+## Model Download
+
+On first launch the Whisper model (~150 MB for `whisper-small`) downloads
+from HuggingFace and is cached by the browser engine. Subsequent launches
+use the cached model and work offline.
+
+To pre-download for offline use, you can copy the model files to the
+browser cache directory or configure an alternate model in Settings.
+
+## Troubleshooting
+
+### "Microphone access denied"
+- macOS: System Settings → Privacy & Security → Microphone → enable the app
+- Windows: Settings → Privacy → Microphone → allow desktop apps
+
+### "System audio capture not available" (macOS)
+- Requires macOS 12.3+
+- Grant permission: System Settings → Privacy & Security → Screen & System Audio Recording
+- The ScreenCaptureKit adapter is completed in Phase 4
+
+### "No supported audio server" (Linux)
+- Install PipeWire: `sudo apt install pipewire pipewire-pulse wireplumber`
+- Or PulseAudio: `sudo apt install pulseaudio`
+- Ensure the audio server is running for your user session
+
+### Build fails with "linker cc not found" (Linux)
+```bash
+sudo apt install build-essential
+```

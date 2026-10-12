@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Microphone access -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <!-- Screen and system audio capture (ScreenCaptureKit) -->
+  <key>com.apple.security.screen-capture</key>
+  <true/>
+  <!-- Required for the Tauri webview -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Required for ONNX WASM threads -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Allow outbound network for initial model download from HuggingFace -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+</dict>
+</plist>

@@ -1,0 +1,48 @@
+.recording-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.ctrl-btn {
+  padding: 10px 20px;
+  font-weight: 500;
+  font-size: 14px;
+  border-radius: var(--radius);
+  transition: filter 0.15s;
+}
+
+.ctrl-btn:hover {
+  filter: brightness(1.1);
+}
+
+.ctrl-start {
+  background: var(--accent);
+  color: #fff;
+  flex: 1;
+}
+
+.ctrl-pause {
+  background: var(--warning);
+  color: #000;
+}
+
+.ctrl-resume {
+  background: var(--success);
+  color: #000;
+}
+
+.ctrl-stop {
+  background: var(--danger);
+  color: #fff;
+}
+
+.ctrl-status {
+  color: var(--text-muted);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}

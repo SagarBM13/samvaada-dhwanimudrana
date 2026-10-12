@@ -1,0 +1,46 @@
+.recovery-banner {
+  background: #1a1f2e;
+  border: 1px solid #3b4a6b;
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.recovery-banner-title {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.recovery-banner-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.recovery-banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.recovery-btn-continue {
+  background: var(--accent);
+  color: #fff;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.recovery-btn-discard {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.recovery-btn-discard:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}

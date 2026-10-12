@@ -1,0 +1,401 @@
+use rusqlite::{Connection, Result as SqlResult, params};
+use std::path::Path;
+use std::sync::Mutex;
+use serde::{Deserialize, Serialize};
+
+/// Thread-safe SQLite connection wrapped in a Mutex.
+pub struct Database(pub Mutex<Connection>);
+
+impl Database {
+    pub fn open(path: &Path) -> SqlResult<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        run_migrations(&conn)?;
+        Ok(Database(Mutex::new(conn)))
+    }
+}
+
+fn run_migrations(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch("
+        CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER PRIMARY KEY
+        );
+    ")?;
+
+    // COALESCE handles a fresh (empty) table without needing a sentinel insert.
+    // MAX(version) instead of SELECT version avoids a UNIQUE violation when a
+    // previous partial run left stale rows behind.
+    let version: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(version), -1) FROM schema_version",
+        [],
+        |r| r.get(0),
+    )?;
+
+    if version < 1 {
+        conn.execute_batch("
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL CHECK(status IN (
+                    'recording','paused','interrupted','recovering',
+                    'finalizing','completed','failed'
+                )),
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                has_meeting_audio INTEGER NOT NULL DEFAULT 0,
+                duration_sec REAL,
+                chunk_count INTEGER,
+                live_segment_count INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS audio_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                source TEXT NOT NULL CHECK(source IN ('microphone','system_audio')),
+                seq_num INTEGER NOT NULL,
+                file_path TEXT,
+                samples BLOB,
+                sample_rate INTEGER NOT NULL DEFAULT 16000,
+                channels INTEGER NOT NULL DEFAULT 1,
+                duration_sec REAL,
+                persist_status TEXT NOT NULL DEFAULT 'saved'
+                    CHECK(persist_status IN ('saving','saved','failed')),
+                transcription_status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(transcription_status IN ('pending','processing','transcribed','failed')),
+                error_detail TEXT,
+                UNIQUE(session_id, source, seq_num)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audio_chunks_session
+                ON audio_chunks(session_id, source, seq_num);
+
+            CREATE TABLE IF NOT EXISTS transcript_segments (
+                segment_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                source TEXT NOT NULL CHECK(source IN ('microphone','system_audio')),
+                start_time_sec REAL NOT NULL,
+                end_time_sec REAL,
+                text TEXT NOT NULL,
+                is_final INTEGER NOT NULL DEFAULT 0,
+                model_id TEXT,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_transcript_session
+                ON transcript_segments(session_id, start_time_sec);
+
+            DELETE FROM schema_version;
+            INSERT INTO schema_version (version) VALUES (1);
+        ")?;
+    }
+
+    Ok(())
+}
+
+// ── Session operations ────────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SessionRow {
+    pub session_id: String,
+    pub status: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub has_meeting_audio: bool,
+    pub duration_sec: Option<f64>,
+    pub chunk_count: Option<i64>,
+    pub live_segment_count: Option<i64>,
+}
+
+pub fn insert_session(db: &Database, s: &SessionRow) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    conn.execute(
+        "INSERT INTO sessions
+            (session_id, status, started_at, has_meeting_audio)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![s.session_id, s.status, s.started_at, s.has_meeting_audio as i32],
+    )?;
+    Ok(())
+}
+
+pub fn update_session_status(db: &Database, session_id: &str, status: &str) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    let ended_at: Option<i64> = if status == "completed" || status == "failed" {
+        Some(chrono_now_secs())
+    } else {
+        None
+    };
+    conn.execute(
+        "UPDATE sessions SET status = ?1, ended_at = COALESCE(?2, ended_at) WHERE session_id = ?3",
+        params![status, ended_at, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn update_session_stats(
+    db: &Database,
+    session_id: &str,
+    duration_sec: f64,
+    chunk_count: i64,
+    live_segment_count: i64,
+) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    conn.execute(
+        "UPDATE sessions
+         SET duration_sec = ?1, chunk_count = ?2, live_segment_count = ?3
+         WHERE session_id = ?4",
+        params![duration_sec, chunk_count, live_segment_count, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn get_session(db: &Database, session_id: &str) -> SqlResult<Option<SessionRow>> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
+                duration_sec, chunk_count, live_segment_count
+         FROM sessions WHERE session_id = ?1"
+    )?;
+    let mut rows = stmt.query_map(params![session_id], map_session_row)?;
+    Ok(rows.next().transpose()?)
+}
+
+pub fn list_sessions(db: &Database) -> SqlResult<Vec<SessionRow>> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
+                duration_sec, chunk_count, live_segment_count
+         FROM sessions ORDER BY started_at DESC"
+    )?;
+    let rows = stmt.query_map([], map_session_row)?;
+    rows.collect()
+}
+
+pub fn find_interrupted_session(db: &Database) -> SqlResult<Option<SessionRow>> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
+                duration_sec, chunk_count, live_segment_count
+         FROM sessions
+         WHERE status IN ('recording','paused','interrupted','recovering','finalizing')
+         ORDER BY started_at DESC
+         LIMIT 1"
+    )?;
+    let mut rows = stmt.query_map([], map_session_row)?;
+    Ok(rows.next().transpose()?)
+}
+
+pub fn delete_session(db: &Database, session_id: &str) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    conn.execute("DELETE FROM sessions WHERE session_id = ?1", params![session_id])?;
+    Ok(())
+}
+
+fn map_session_row(row: &rusqlite::Row<'_>) -> SqlResult<SessionRow> {
+    Ok(SessionRow {
+        session_id: row.get(0)?,
+        status: row.get(1)?,
+        started_at: row.get(2)?,
+        ended_at: row.get(3)?,
+        has_meeting_audio: row.get::<_, i32>(4)? != 0,
+        duration_sec: row.get(5)?,
+        chunk_count: row.get(6)?,
+        live_segment_count: row.get(7)?,
+    })
+}
+
+// ── Audio chunk operations ────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AudioChunkRow {
+    pub id: Option<i64>,
+    pub session_id: String,
+    pub source: String,
+    pub seq_num: i64,
+    pub samples: Vec<f32>,
+    pub sample_rate: i32,
+    pub channels: i32,
+    pub duration_sec: Option<f64>,
+    pub transcription_status: String,
+}
+
+pub fn append_audio_chunk(db: &Database, chunk: &AudioChunkRow) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    // Convert Float32 samples to bytes for BLOB storage
+    let bytes: Vec<u8> = chunk.samples.iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+    conn.execute(
+        "INSERT OR IGNORE INTO audio_chunks
+            (session_id, source, seq_num, samples, sample_rate, channels,
+             duration_sec, persist_status, transcription_status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'saved', 'pending')",
+        params![
+            chunk.session_id, chunk.source, chunk.seq_num,
+            bytes, chunk.sample_rate, chunk.channels, chunk.duration_sec
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn get_max_seq_num(db: &Database, session_id: &str, source: &str) -> SqlResult<i64> {
+    let conn = db.0.lock().unwrap();
+    let result: SqlResult<i64> = conn.query_row(
+        "SELECT COALESCE(MAX(seq_num), -1) FROM audio_chunks
+         WHERE session_id = ?1 AND source = ?2",
+        params![session_id, source],
+        |r| r.get(0),
+    );
+    result
+}
+
+pub fn estimate_session_duration(db: &Database, session_id: &str, sample_rate: i32) -> SqlResult<f64> {
+    let conn = db.0.lock().unwrap();
+    let total_bytes: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(length(samples)), 0) FROM audio_chunks
+         WHERE session_id = ?1 AND source = 'microphone'",
+        params![session_id],
+        |r| r.get(0),
+    )?;
+    // Each sample is 4 bytes (f32)
+    let total_samples = total_bytes / 4;
+    Ok(total_samples as f64 / sample_rate as f64)
+}
+
+pub fn load_audio_chunks(
+    db: &Database,
+    session_id: &str,
+    source: &str,
+    after_seq_num: i64,
+    target_samples: usize,
+) -> SqlResult<Vec<(i64, Vec<f32>)>> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT seq_num, samples FROM audio_chunks
+         WHERE session_id = ?1 AND source = ?2 AND seq_num > ?3
+         ORDER BY seq_num ASC"
+    )?;
+    let mut rows = stmt.query(params![session_id, source, after_seq_num])?;
+    let mut result = Vec::new();
+    let mut accumulated = 0usize;
+
+    while let Some(row) = rows.next()? {
+        let seq_num: i64 = row.get(0)?;
+        let bytes: Vec<u8> = row.get(1)?;
+        let samples: Vec<f32> = bytes.chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        accumulated += samples.len();
+        result.push((seq_num, samples));
+        if accumulated >= target_samples {
+            break;
+        }
+    }
+    Ok(result)
+}
+
+pub fn delete_processed_chunks(
+    db: &Database,
+    session_id: &str,
+    source: &str,
+    up_to_seq_num: i64,
+) -> SqlResult<usize> {
+    let conn = db.0.lock().unwrap();
+    let n = conn.execute(
+        "DELETE FROM audio_chunks
+         WHERE session_id = ?1 AND source = ?2 AND seq_num <= ?3",
+        params![session_id, source, up_to_seq_num],
+    )?;
+    Ok(n)
+}
+
+// ── Transcript segment operations ─────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TranscriptSegmentRow {
+    pub segment_id: String,
+    pub session_id: String,
+    pub source: String,
+    pub start_time_sec: f64,
+    pub end_time_sec: Option<f64>,
+    pub text: String,
+    pub is_final: bool,
+    pub model_id: Option<String>,
+}
+
+pub fn save_transcript_segment(db: &Database, seg: &TranscriptSegmentRow) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO transcript_segments
+            (segment_id, session_id, source, start_time_sec, end_time_sec,
+             text, is_final, model_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            seg.segment_id, seg.session_id, seg.source,
+            seg.start_time_sec, seg.end_time_sec,
+            seg.text, seg.is_final as i32, seg.model_id
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn save_transcript_segments(db: &Database, segs: &[TranscriptSegmentRow]) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    let tx = conn.unchecked_transaction()?;
+    for seg in segs {
+        tx.execute(
+            "INSERT OR REPLACE INTO transcript_segments
+                (segment_id, session_id, source, start_time_sec, end_time_sec,
+                 text, is_final, model_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                seg.segment_id, seg.session_id, seg.source,
+                seg.start_time_sec, seg.end_time_sec,
+                seg.text, seg.is_final as i32, seg.model_id
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn get_transcript_segments(
+    db: &Database,
+    session_id: &str,
+) -> SqlResult<Vec<TranscriptSegmentRow>> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT segment_id, session_id, source, start_time_sec, end_time_sec,
+                text, is_final, model_id
+         FROM transcript_segments
+         WHERE session_id = ?1
+         ORDER BY start_time_sec ASC"
+    )?;
+    let rows = stmt.query_map(params![session_id], |row| {
+        Ok(TranscriptSegmentRow {
+            segment_id: row.get(0)?,
+            session_id: row.get(1)?,
+            source: row.get(2)?,
+            start_time_sec: row.get(3)?,
+            end_time_sec: row.get(4)?,
+            text: row.get(5)?,
+            is_final: row.get::<_, i32>(6)? != 0,
+            model_id: row.get(7)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn clear_transcript_segments(db: &Database, session_id: &str) -> SqlResult<()> {
+    let conn = db.0.lock().unwrap();
+    conn.execute(
+        "DELETE FROM transcript_segments WHERE session_id = ?1",
+        params![session_id],
+    )?;
+    Ok(())
+}
+
+fn chrono_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
