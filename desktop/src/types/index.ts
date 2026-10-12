@@ -31,6 +31,8 @@ export interface TranscriptSegment {
   text: string;
   is_final: boolean;
   model_id?: string;
+  /** 16-bucket normalized energy fingerprint from the audio window. */
+  audio_fp?: number[];
 }
 
 export interface AudioDevice {
@@ -40,7 +42,8 @@ export interface AudioDevice {
   is_default: boolean;
 }
 
-export type EngineStatus = "idle" | "loading" | "ready" | "transcribing" | "error";
+export type EngineStatus =
+  "idle" | "loading" | "ready" | "transcribing" | "error";
 
 export interface ModelProgress {
   percent: number;

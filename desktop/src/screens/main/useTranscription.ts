@@ -20,38 +20,44 @@ interface TranscriptSegmentPayload {
   language: string;
   start_sec: number;
   end_sec: number;
-}
-
-/** Word-level overlap ratio between two strings (0–1). Handles Unicode scripts (Hindi, Kannada, etc.). */
-function wordOverlap(a: string, b: string): number {
-  const clean = (s: string) =>
-    s
-      .toLowerCase()
-      .split(/\s+/)
-      .map((w) => w.replace(/[\p{P}\p{S}]/gu, ""))
-      .filter(Boolean);
-  const wa = clean(a);
-  const wb = clean(b);
-  if (wa.length === 0 || wb.length === 0) return 0;
-  const setA = new Set(wa);
-  const matches = wb.filter((w) => setA.has(w)).length;
-  return matches / Math.max(wa.length, wb.length);
+  audio_fp: number[];
 }
 
 /**
- * Returns true when a system_audio segment is likely a mic bleed echo of a
- * nearby microphone segment (i.e. the mic picked up the speaker audio).
+ * Hamming distance between two 16-bucket audio fingerprints.
+ * Counts buckets where the quantised energy level differs.
  */
-function isMicBleedDuplicate(
+function fpHamming(a: number[], b: number[]): number {
+  let diff = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (Math.abs(a[i]! - b[i]!) > 1) diff++;
+  }
+  return diff;
+}
+
+/**
+ * Returns true when a segment is a bleed echo of the opposite source,
+ * detected by comparing audio fingerprints.
+ *
+ * Two windows with Hamming distance ≤ 3 over 16 buckets contain the same
+ * speech — one is the original capture, the other is bleed through speakers
+ * or room acoustics. The segment that arrived earlier (lower start_time_sec)
+ * is kept; the later one is dropped.
+ */
+function isBleedDuplicate(
   seg: TranscriptSegment,
   existing: TranscriptSegment[],
 ): boolean {
-  if (seg.source !== "system_audio") return false;
+  if (!seg.audio_fp) return false;
+  const oppositeSource =
+    seg.source === "microphone" ? "system_audio" : "microphone";
   return existing.some(
     (s) =>
-      s.source === "microphone" &&
+      s.source === oppositeSource &&
+      s.audio_fp !== undefined &&
+      s.start_time_sec <= seg.start_time_sec + 3 &&
       Math.abs(s.start_time_sec - seg.start_time_sec) < 10 &&
-      wordOverlap(s.text, seg.text) > 0.55,
+      fpHamming(s.audio_fp, seg.audio_fp) <= 3,
   );
 }
 
@@ -106,9 +112,10 @@ export function useTranscription(sessionId: string | null) {
               end_time_sec: s.end_sec,
               text: s.text,
               is_final: true,
+              audio_fp: s.audio_fp,
             }))
-            // Drop MTG segments that are mic bleed duplicates of concurrent YOU segments.
-            .filter((s) => !isMicBleedDuplicate(s, prev));
+            // Drop segments that are bleed echoes of the opposite source.
+            .filter((s) => !isBleedDuplicate(s, prev));
 
           if (mapped.length === 0) return prev;
 

@@ -3,11 +3,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use serde::Serialize;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
-use crate::stt::buffer::RollingBuffer;
+use crate::stt::buffer::VadBuffer;
 
 const SAMPLE_RATE: usize = 16_000;
-const WINDOW_SAMPLES: usize = 8 * SAMPLE_RATE;  // 8 seconds
-const STRIDE_SAMPLES: usize = 6 * SAMPLE_RATE;  // 6 seconds (2s overlap)
 
 #[derive(Debug, Serialize, Clone)]
 pub struct TranscriptSegmentEvent {
@@ -17,6 +15,9 @@ pub struct TranscriptSegmentEvent {
     pub language: String,
     pub start_sec: f64,
     pub end_sec: f64,
+    /// 16-bucket normalized energy fingerprint of the audio window.
+    /// Two segments with Hamming distance ≤ 3 over 16 buckets are likely the same speech.
+    pub audio_fp: Vec<u8>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -26,31 +27,66 @@ pub struct SttModelProgressEvent {
 
 struct InferenceRequest {
     samples: Vec<f32>,
-    source: String,
     start_sec: f64,
     session_id: String,
+    audio_fp: Vec<u8>,
 }
 
+/// One dedicated inference thread for a single audio source.
 struct InferenceThread {
+    #[allow(dead_code)]
+    source: &'static str,
     tx: mpsc::SyncSender<InferenceRequest>,
     segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>>,
     #[allow(dead_code)]
     handle: JoinHandle<()>,
 }
 
+impl InferenceThread {
+    fn spawn(
+        source: &'static str,
+        ctx: Arc<WhisperContext>,
+    ) -> Result<Self, String> {
+        let (tx, rx) = mpsc::sync_channel::<InferenceRequest>(4);
+        let segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let segments_out_clone = Arc::clone(&segments_out);
+
+        let handle = thread::Builder::new()
+            .name(format!("whisper-{source}"))
+            .spawn(move || inference_loop(source, ctx, rx, segments_out_clone))
+            .map_err(|e| e.to_string())?;
+
+        Ok(InferenceThread { source, tx, segments_out, handle })
+    }
+
+    fn drain(&self) -> Vec<TranscriptSegmentEvent> {
+        std::mem::take(&mut self.segments_out.lock().unwrap())
+    }
+
+    fn drop_session(&self, session_id: &str) {
+        self.segments_out
+            .lock()
+            .unwrap()
+            .retain(|s| s.session_id != session_id);
+    }
+}
+
 struct ActiveSession {
     session_id: String,
-    mic_buffer: RollingBuffer,
-    sys_buffer: RollingBuffer,
-    /// Seconds of mic audio consumed — used to timestamp windows.
+    mic_buffer: VadBuffer,
+    sys_buffer: VadBuffer,
     mic_elapsed_sec: f64,
+    sys_elapsed_sec: f64,
 }
 
 struct Inner {
     ctx: Option<Arc<WhisperContext>>,
-    inference: Option<InferenceThread>,
+    /// Dedicated inference thread for microphone audio.
+    mic_thread: Option<InferenceThread>,
+    /// Dedicated inference thread for system (meeting) audio.
+    sys_thread: Option<InferenceThread>,
     session: Option<ActiveSession>,
-    // Preserved across pause/stop so resume continues at the right timestamp.
     paused_session_id: Option<String>,
     paused_elapsed_sec: f64,
 }
@@ -65,7 +101,8 @@ impl SttProcessor {
     pub fn new() -> Self {
         SttProcessor(Mutex::new(Inner {
             ctx: None,
-            inference: None,
+            mic_thread: None,
+            sys_thread: None,
             session: None,
             paused_session_id: None,
             paused_elapsed_sec: 0.0,
@@ -76,7 +113,7 @@ impl SttProcessor {
         self.0.lock().unwrap().ctx.is_some()
     }
 
-    /// Load (or reload) the Whisper model and start the inference thread.
+    /// Load (or reload) the Whisper model and start two independent inference threads.
     /// Must be called from a blocking context (e.g. tokio::task::spawn_blocking).
     pub fn load_model(&self, model_path: &Path) -> Result<(), String> {
         let path_str = model_path
@@ -89,37 +126,32 @@ impl SttProcessor {
             .map_err(|e| format!("Failed to load Whisper model: {e:?}"))?;
 
         let ctx_arc = Arc::new(ctx);
-        let ctx_for_thread = Arc::clone(&ctx_arc);
-        let (tx, rx) = mpsc::sync_channel::<InferenceRequest>(4);
-        let segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>> =
-            Arc::new(Mutex::new(Vec::new()));
-        let segments_out_clone = Arc::clone(&segments_out);
 
-        let handle = thread::Builder::new()
-            .name("whisper-inference".to_string())
-            .spawn(move || inference_loop(ctx_for_thread, rx, segments_out_clone))
-            .map_err(|e| e.to_string())?;
+        // Each thread gets its own WhisperState created from the shared (read-only) context.
+        let mic_thread = InferenceThread::spawn("microphone", Arc::clone(&ctx_arc))?;
+        let sys_thread = InferenceThread::spawn("system_audio", Arc::clone(&ctx_arc))?;
 
         let mut inner = self.0.lock().unwrap();
-        inner.inference = None;
+        inner.mic_thread = None;
+        inner.sys_thread = None;
         inner.ctx = Some(ctx_arc);
-        inner.inference = Some(InferenceThread { tx, segments_out, handle });
+        inner.mic_thread = Some(mic_thread);
+        inner.sys_thread = Some(sys_thread);
 
-        log::info!("[stt] model loaded, inference thread started");
+        log::info!("[stt] model loaded — mic and system_audio inference threads started");
         Ok(())
     }
 
-    /// Drain and return all pending transcript segments (called by the poll command).
+    /// Drain and return all pending transcript segments from both pipelines.
     pub fn drain_segments(&self) -> Vec<TranscriptSegmentEvent> {
         let inner = self.0.lock().unwrap();
-        match inner.inference.as_ref() {
-            Some(inf) => std::mem::take(&mut inf.segments_out.lock().unwrap()),
-            None => vec![],
-        }
+        let mut out = Vec::new();
+        if let Some(t) = &inner.mic_thread { out.extend(t.drain()); }
+        if let Some(t) = &inner.sys_thread { out.extend(t.drain()); }
+        out
     }
 
-    /// Activate a session so audio callbacks route to the inference thread.
-    /// If resuming the same session that was just paused/stopped, timestamps continue from where they left off.
+    /// Activate a session so audio callbacks route to the inference threads.
     pub fn start_session(&self, session_id: String) {
         let mut inner = self.0.lock().unwrap();
         let offset = if inner.paused_session_id.as_deref() == Some(&session_id) {
@@ -127,55 +159,59 @@ impl SttProcessor {
         } else {
             0.0
         };
-        // Consumed — clear so the next start_session for a different ID starts fresh.
         inner.paused_session_id = None;
         inner.paused_elapsed_sec = 0.0;
 
-        // Drop any pending segments for this session so the frontend's DB-loaded
-        // history is not duplicated by stale in-queue results from the previous run.
-        if let Some(inf) = inner.inference.as_ref() {
-            inf.segments_out
-                .lock()
-                .unwrap()
-                .retain(|s| s.session_id != session_id);
-        }
+        // Drop stale in-flight segments for this session so DB-loaded history isn't duplicated.
+        if let Some(t) = &inner.mic_thread { t.drop_session(&session_id); }
+        if let Some(t) = &inner.sys_thread { t.drop_session(&session_id); }
 
         inner.session = Some(ActiveSession {
             session_id,
-            mic_buffer: RollingBuffer::new(WINDOW_SAMPLES, STRIDE_SAMPLES),
-            sys_buffer: RollingBuffer::new(WINDOW_SAMPLES, STRIDE_SAMPLES),
+            mic_buffer: VadBuffer::new(),
+            sys_buffer: VadBuffer::new(),
             mic_elapsed_sec: offset,
+            sys_elapsed_sec: offset,
         });
         log::info!("[stt] session started, offset={offset:.1}s");
     }
 
-    /// Flush remaining audio as a final window, then deactivate the session.
-    /// Elapsed time is preserved so a subsequent start_session for the same ID resumes at the right timestamp.
+    /// Flush remaining audio and deactivate the session.
     pub fn stop_session(&self) {
         let mut inner = self.0.lock().unwrap();
 
-        // Extract session info before any mutable borrows to satisfy the borrow checker.
         let saved = inner.session.as_ref().map(|s| (s.session_id.clone(), s.mic_elapsed_sec));
 
-        let maybe_tx = inner.inference.as_ref().map(|i| i.tx.clone());
+        let mic_tx = inner.mic_thread.as_ref().map(|t| t.tx.clone());
+        let sys_tx = inner.sys_thread.as_ref().map(|t| t.tx.clone());
 
-        if let (Some(tx), Some(sess)) = (maybe_tx, inner.session.as_mut()) {
-            if let Some(window) = sess.mic_buffer.flush() {
-                let start = (sess.mic_elapsed_sec
-                    - window.len() as f64 / SAMPLE_RATE as f64)
-                    .max(0.0);
+        if let Some(sess) = inner.session.as_mut() {
+            if let (Some(tx), Some(utterance)) = (mic_tx, sess.mic_buffer.flush()) {
+                let duration = utterance.len() as f64 / SAMPLE_RATE as f64;
+                let start = (sess.mic_elapsed_sec - duration).max(0.0);
+                let fp = audio_fingerprint(&utterance);
                 let _ = tx.try_send(InferenceRequest {
-                    samples: window,
-                    source: "microphone".to_string(),
+                    samples: utterance,
                     start_sec: start,
                     session_id: sess.session_id.clone(),
+                    audio_fp: fp,
+                });
+            }
+            if let (Some(tx), Some(utterance)) = (sys_tx, sess.sys_buffer.flush()) {
+                let duration = utterance.len() as f64 / SAMPLE_RATE as f64;
+                let start = (sess.sys_elapsed_sec - duration).max(0.0);
+                let fp = audio_fingerprint(&utterance);
+                let _ = tx.try_send(InferenceRequest {
+                    samples: utterance,
+                    start_sec: start,
+                    session_id: sess.session_id.clone(),
+                    audio_fp: fp,
                 });
             }
         }
 
         inner.session = None;
 
-        // Save elapsed time so the next start_session for the same ID continues at the right timestamp.
         if let Some((sid, elapsed)) = saved {
             inner.paused_session_id = Some(sid);
             inner.paused_elapsed_sec = elapsed;
@@ -185,9 +221,8 @@ impl SttProcessor {
     pub fn add_mic_audio(&self, samples: &[f32]) {
         let mut inner = self.0.lock().unwrap();
 
-        // Clone sender first to release the immutable borrow before taking a mutable one.
-        let tx = match inner.inference.as_ref() {
-            Some(inf) => inf.tx.clone(),
+        let tx = match inner.mic_thread.as_ref() {
+            Some(t) => t.tx.clone(),
             None => return,
         };
         let sess = match inner.session.as_mut() {
@@ -197,16 +232,15 @@ impl SttProcessor {
 
         sess.mic_elapsed_sec += samples.len() as f64 / SAMPLE_RATE as f64;
 
-        if let Some(window) = sess.mic_buffer.push(samples) {
-            let start = (sess.mic_elapsed_sec
-                - WINDOW_SAMPLES as f64 / SAMPLE_RATE as f64)
-                .max(0.0);
-            // try_send drops windows when inference lags — never blocks the audio thread.
+        if let Some(utterance) = sess.mic_buffer.push(samples) {
+            let duration = utterance.len() as f64 / SAMPLE_RATE as f64;
+            let start = (sess.mic_elapsed_sec - duration).max(0.0);
+            let fp = audio_fingerprint(&utterance);
             let _ = tx.try_send(InferenceRequest {
-                samples: window,
-                source: "microphone".to_string(),
+                samples: utterance,
                 start_sec: start,
                 session_id: sess.session_id.clone(),
+                audio_fp: fp,
             });
         }
     }
@@ -214,8 +248,8 @@ impl SttProcessor {
     pub fn add_sys_audio(&self, samples: &[f32]) {
         let mut inner = self.0.lock().unwrap();
 
-        let tx = match inner.inference.as_ref() {
-            Some(inf) => inf.tx.clone(),
+        let tx = match inner.sys_thread.as_ref() {
+            Some(t) => t.tx.clone(),
             None => return,
         };
         let sess = match inner.session.as_mut() {
@@ -223,21 +257,24 @@ impl SttProcessor {
             None => return,
         };
 
-        let elapsed = sess.mic_elapsed_sec;
+        sess.sys_elapsed_sec += samples.len() as f64 / SAMPLE_RATE as f64;
 
-        if let Some(window) = sess.sys_buffer.push(samples) {
-            let start = (elapsed - WINDOW_SAMPLES as f64 / SAMPLE_RATE as f64).max(0.0);
+        if let Some(utterance) = sess.sys_buffer.push(samples) {
+            let duration = utterance.len() as f64 / SAMPLE_RATE as f64;
+            let start = (sess.sys_elapsed_sec - duration).max(0.0);
+            let fp = audio_fingerprint(&utterance);
             let _ = tx.try_send(InferenceRequest {
-                samples: window,
-                source: "system_audio".to_string(),
+                samples: utterance,
                 start_sec: start,
                 session_id: sess.session_id.clone(),
+                audio_fp: fp,
             });
         }
     }
 }
 
 fn inference_loop(
+    source: &'static str,
     ctx: Arc<WhisperContext>,
     rx: mpsc::Receiver<InferenceRequest>,
     segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>>,
@@ -245,20 +282,19 @@ fn inference_loop(
     let mut state = match ctx.create_state() {
         Ok(s) => s,
         Err(e) => {
-            log::error!("[stt] failed to create whisper state: {e:?}");
+            log::error!("[stt:{source}] failed to create whisper state: {e:?}");
             return;
         }
     };
 
-    log::info!("[stt] inference loop ready");
+    log::info!("[stt:{source}] inference loop ready");
 
     loop {
         let req = match rx.recv() {
             Ok(r) => r,
-            Err(_) => break, // channel closed — processor dropped or model reloaded
+            Err(_) => break,
         };
 
-        // Skip silent/near-silent windows — prevents Whisper hallucinations on background noise.
         if rms(&req.samples) < 0.008 {
             continue;
         }
@@ -270,22 +306,19 @@ fn inference_loop(
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
         params.set_n_threads(available_threads());
-        // Suppress non-speech tokens like [MUSIC], (applause), (audience chattering).
         params.set_suppress_nst(true);
-        // Suppress blank/silence outputs.
         params.set_suppress_blank(true);
-        // Raise no-speech threshold so quiet/empty windows are dropped earlier.
         params.set_no_speech_thold(0.6);
 
         if let Err(e) = state.full(params, &req.samples) {
-            log::error!("[stt] inference error: {e:?}");
+            log::error!("[stt:{source}] inference error: {e:?}");
             continue;
         }
 
         let n = match state.full_n_segments() {
             Ok(n) => n,
             Err(e) => {
-                log::error!("[stt] {e:?}");
+                log::error!("[stt:{source}] {e:?}");
                 continue;
             }
         };
@@ -303,28 +336,48 @@ fn inference_loop(
         }
 
         log::info!(
-            "[stt] {} start={:.1}s \"{}\"",
-            req.source,
+            "[stt:{source}] start={:.1}s \"{}\"",
             req.start_sec,
             text.chars().take(60).collect::<String>()
         );
 
         let language = detect_language(&text).to_string();
 
+        let duration_sec = req.samples.len() as f64 / SAMPLE_RATE as f64;
         segments_out.lock().unwrap().push(TranscriptSegmentEvent {
             session_id: req.session_id,
-            source: req.source,
+            source: source.to_string(),
             text,
             language,
             start_sec: req.start_sec,
-            end_sec: req.start_sec + WINDOW_SAMPLES as f64 / SAMPLE_RATE as f64,
+            end_sec: req.start_sec + duration_sec,
+            audio_fp: req.audio_fp,
         });
     }
 
-    log::info!("[stt] inference loop exited");
+    log::info!("[stt:{source}] inference loop exited");
 }
 
-/// Detect language from transcript text by checking Unicode script ranges.
+/// Coarse 16-bucket normalized energy fingerprint of an audio window.
+///
+/// Splits the window into 16 equal blocks, computes RMS per block, normalises
+/// by the peak block (so capture-level differences cancel out), then quantises
+/// each bucket to 0-15.  Two fingerprints with Hamming distance ≤ 3 are
+/// treated as the same speech by the frontend deduplicator.
+fn audio_fingerprint(samples: &[f32]) -> Vec<u8> {
+    const BUCKETS: usize = 16;
+    let block = (samples.len() / BUCKETS).max(1);
+    let mut rms_vals = [0f32; BUCKETS];
+
+    for (i, chunk) in samples.chunks(block).take(BUCKETS).enumerate() {
+        let sum_sq: f32 = chunk.iter().map(|&s| s * s).sum();
+        rms_vals[i] = (sum_sq / chunk.len() as f32).sqrt();
+    }
+
+    let peak = rms_vals.iter().cloned().fold(0f32, f32::max).max(1e-6);
+    rms_vals.iter().map(|&v| ((v / peak) * 15.0).round() as u8).collect()
+}
+
 fn detect_language(text: &str) -> &'static str {
     let devanagari = text.chars().filter(|c| matches!(c, '\u{0900}'..='\u{097F}')).count();
     let kannada    = text.chars().filter(|c| matches!(c, '\u{0C80}'..='\u{0CFF}')).count();
@@ -335,28 +388,21 @@ fn detect_language(text: &str) -> &'static str {
     else { "en" }
 }
 
-/// Root-mean-square energy of an audio window.
 fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() { return 0.0; }
     let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
     (sum_sq / samples.len() as f32).sqrt()
 }
 
-/// Returns true for Whisper outputs that are noise, not real speech.
 fn is_noise(text: &str) -> bool {
     let t = text.trim();
-
-    // Bracket/paren annotations: [BLANK_AUDIO], [MUSIC], (crying), (applause), etc.
     if t.starts_with('[') || t.starts_with('(') {
         return true;
     }
-
-    // Fewer than 3 alphabetic characters — likely punctuation or a single phoneme.
     let alpha_count = t.chars().filter(|c| c.is_alphabetic()).count();
     if alpha_count < 3 {
         return true;
     }
-
     false
 }
 
