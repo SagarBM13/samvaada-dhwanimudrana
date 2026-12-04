@@ -4,6 +4,7 @@ mod storage;
 mod audio;
 mod recovery;
 mod stt;
+mod recorder;
 
 use tauri::Manager;
 
@@ -42,6 +43,7 @@ pub fn run() {
             app.manage(db);
             app.manage(audio::AudioCaptureManager::new());
             app.manage(std::sync::Arc::new(stt::SttProcessor::new()));
+            app.manage(std::sync::Arc::new(recorder::RecorderManager::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -61,6 +63,7 @@ pub fn run() {
             commands::transcript::cmd_save_transcript_segments,
             commands::transcript::cmd_get_transcript_segments,
             commands::transcript::cmd_clear_transcript_segments,
+            commands::audio_chunks::cmd_list_audio_segments,
             commands::capture::cmd_start_capture,
             commands::capture::cmd_stop_capture,
             commands::capture::cmd_list_audio_devices,

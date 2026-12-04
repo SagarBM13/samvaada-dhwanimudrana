@@ -1,6 +1,6 @@
 use tauri::State;
 use serde::{Deserialize, Serialize};
-use crate::storage::{self, Database, AudioChunkRow};
+use crate::storage::{self, Database, AudioChunkRow, AudioSegmentRow};
 
 #[derive(Debug, Deserialize)]
 pub struct AppendChunkInput {
@@ -90,5 +90,16 @@ pub fn cmd_estimate_session_duration(
     sample_rate: i32,
 ) -> Result<f64, String> {
     storage::estimate_session_duration(&db, &session_id, sample_rate)
+        .map_err(|e| e.to_string())
+}
+
+/// List all complete WAV segment files for a session (used by recovery + export).
+#[tauri::command]
+pub fn cmd_list_audio_segments(
+    db: State<'_, Database>,
+    session_id: String,
+    source: String,
+) -> Result<Vec<AudioSegmentRow>, String> {
+    storage::list_audio_segments(&db, &session_id, &source)
         .map_err(|e| e.to_string())
 }

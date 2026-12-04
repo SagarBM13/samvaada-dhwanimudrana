@@ -2,7 +2,9 @@ use std::sync::Arc;
 use tauri::State;
 use serde::{Deserialize, Serialize};
 use crate::audio::{AudioCaptureManager, AudioDevice, CaptureStatus, AudioCallback};
+use crate::recorder::RecorderManager;
 use crate::stt::SttProcessor;
+use crate::storage::Database;
 
 #[derive(Debug, Serialize)]
 pub struct CaptureStatusResponse {
@@ -47,14 +49,27 @@ pub struct StartCaptureResult {
 pub fn cmd_start_capture(
     manager: State<'_, AudioCaptureManager>,
     stt: State<'_, Arc<SttProcessor>>,
+    recorder: State<'_, Arc<RecorderManager>>,
+    db: State<'_, Database>,
     input: StartCaptureInput,
 ) -> StartCaptureResult {
     let stt_arc = Arc::clone(&*stt);
     stt_arc.start_session(input.session_id.clone());
 
-    // Mic callback — feeds raw audio into the STT processor (no IPC, stays in Rust).
+    // Start durable segment writers for this session.
+    let sessions_dir = db_sessions_dir(&db);
+    recorder.start_session(&input.session_id, &sessions_dir);
+
+    // ── Mic callback: tee → segment writer + STT ─────────────────────────────
     let stt_mic = Arc::clone(&stt_arc);
+    let rec_mic = Arc::clone(&*recorder);
+    let db_mic = db_arc(&db);
     let mic_cb: AudioCallback = Arc::new(move |_source, samples| {
+        // Persist first — if the process is killed the STT result doesn't matter
+        // but the audio on disk can be re-transcribed.
+        if let Some(w) = rec_mic.mic_writer() {
+            w.push(&samples, &db_mic);
+        }
         stt_mic.add_mic_audio(&samples);
     });
 
@@ -69,9 +84,14 @@ pub fn cmd_start_capture(
         Err(e) => (false, Some(e)),
     };
 
-    // System audio callback.
+    // ── System audio callback: tee → segment writer + STT ────────────────────
     let stt_sys = Arc::clone(&stt_arc);
+    let rec_sys = Arc::clone(&*recorder);
+    let db_sys = db_arc(&db);
     let sys_cb: AudioCallback = Arc::new(move |_source, samples| {
+        if let Some(w) = rec_sys.system_writer() {
+            w.push(&samples, &db_sys);
+        }
         stt_sys.add_sys_audio(&samples);
     });
 
@@ -98,11 +118,15 @@ pub fn cmd_start_capture(
 pub fn cmd_stop_capture(
     manager: State<'_, AudioCaptureManager>,
     stt: State<'_, Arc<SttProcessor>>,
+    recorder: State<'_, Arc<RecorderManager>>,
+    db: State<'_, Database>,
 ) -> Result<(), String> {
     manager.mic.lock().unwrap().stop()?;
     if let Some(adapter) = manager.system.lock().unwrap().as_mut() {
         let _ = adapter.stop();
     }
+    // Flush remaining audio to disk before stopping STT.
+    recorder.stop_session(&*db);
     // Flush remaining audio and deactivate session.
     stt.stop_session();
     Ok(())
@@ -123,4 +147,17 @@ pub fn cmd_get_capture_status(manager: State<'_, AudioCaptureManager>) -> Captur
         mic: format!("{mic_status:?}"),
         system: format!("{sys_status:?}"),
     }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Returns the sessions directory path derived from the DB file location.
+fn db_sessions_dir(db: &Database) -> std::path::PathBuf {
+    db.app_data_dir().join("sessions")
+}
+
+/// Wraps the Database in an Arc-like clone for use inside closures.
+/// Database itself is `Arc<Mutex<Connection>>` underneath, so this is cheap.
+fn db_arc(db: &Database) -> Database {
+    db.clone()
 }
