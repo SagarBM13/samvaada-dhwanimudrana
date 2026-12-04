@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; worker-src blob: 'self'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co https://api.groq.com https://generativelanguage.googleapis.com http://127.0.0.1:11434; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; worker-src blob: 'self'"
     }
   },
   "bundle": {
@@ -40,6 +40,11 @@
       "minimumSystemVersion": "12.3",
       "signingIdentity": null,
       "infoPlist": "Info.plist"
+    },
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com"
     },
     "linux": {
       "deb": {

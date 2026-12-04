@@ -1,6 +1,6 @@
 mod commands;
 mod session;
-mod storage;
+pub mod storage;
 mod audio;
 mod recovery;
 mod stt;

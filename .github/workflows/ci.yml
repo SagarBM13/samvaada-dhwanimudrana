@@ -71,8 +71,11 @@ jobs:
         if: runner.os == 'Windows'
         run: echo "MSVC build tools pre-installed"
 
-      - name: Cargo test
-        run: cargo test --all
+      - name: Cargo test (unit)
+        run: cargo test --lib --all
+
+      - name: Integration tests
+        run: cargo test --test db_integration
 
       - name: Clippy
         run: cargo clippy --all -- -D warnings
