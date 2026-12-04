@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [master, feature/**]
+  pull_request:
+    branches: [master]
+
+jobs:
+  # ── TypeScript + Vitest (fast, runs everywhere) ────────────────────────────
+  frontend:
+    name: Frontend — tsc + vitest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: transcript/desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: transcript/desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+  # ── Rust tests ─────────────────────────────────────────────────────────────
+  rust:
+    name: Rust — cargo test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    defaults:
+      run:
+        working-directory: transcript/desktop/src-tauri
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: transcript/desktop/src-tauri
+
+      # macOS: install system audio dependencies
+      - name: Install macOS deps
+        if: runner.os == 'macOS'
+        run: |
+          # Xcode command-line tools are pre-installed on GitHub runners
+          echo "macOS deps satisfied by runner image"
+
+      # Windows: install MSVC build tools (pre-installed on windows-latest)
+      - name: Install Windows deps
+        if: runner.os == 'Windows'
+        run: echo "MSVC build tools pre-installed"
+
+      - name: Cargo test
+        run: cargo test --all
+
+      - name: Clippy
+        run: cargo clippy --all -- -D warnings
+
+  # ── Tauri build check (not a full package — just confirms it compiles) ─────
+  tauri-build-check:
+    name: Tauri build check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    defaults:
+      run:
+        working-directory: transcript/desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: transcript/desktop/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: transcript/desktop/src-tauri
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Tauri build (no bundle — compile check only)
+        run: npx tauri build --no-bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: placeholder
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""

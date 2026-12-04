@@ -88,6 +88,100 @@ fn run_migrations(conn: &Connection) -> SqlResult<()> {
         ")?;
     }
 
+    if version < 2 {
+        conn.execute_batch("
+            -- File-based audio segment manifest (replaces in-DB BLOBs from audio_chunks).
+            -- Each row points to a ~30-second WAV file on disk.
+            CREATE TABLE IF NOT EXISTS audio_segments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                source TEXT NOT NULL CHECK(source IN ('microphone','system_audio')),
+                seq_num INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                sha256 TEXT,
+                samples_count INTEGER NOT NULL DEFAULT 0,
+                duration_sec REAL,
+                status TEXT NOT NULL DEFAULT 'writing'
+                    CHECK(status IN ('writing','complete','failed')),
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                UNIQUE(session_id, source, seq_num)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audio_segments_session
+                ON audio_segments(session_id, source, seq_num);
+
+            -- Meeting-level metadata (title, future calendar link).
+            CREATE TABLE IF NOT EXISTS meetings (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+                title TEXT,
+                calendar_event_id TEXT
+            );
+
+            -- AI-generated notes (summary, decisions, action items).
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                summary_json TEXT,
+                provider TEXT NOT NULL DEFAULT 'local',
+                model_id TEXT,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','generating','complete','failed')),
+                error_detail TEXT,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+
+            -- Persistent background job queue (final_transcribe, summarize).
+            CREATE TABLE IF NOT EXISTS jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                job_type TEXT NOT NULL CHECK(job_type IN ('final_transcribe','summarize')),
+                state TEXT NOT NULL DEFAULT 'queued'
+                    CHECK(state IN ('queued','running','complete','failed')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                error_detail TEXT,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_jobs_state
+                ON jobs(state, session_id);
+
+            -- Full-text search over transcript text.
+            CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts
+                USING fts5(
+                    text,
+                    session_id UNINDEXED,
+                    segment_id UNINDEXED,
+                    content='transcript_segments',
+                    content_rowid='rowid'
+                );
+
+            -- Keep FTS index in sync with transcript_segments.
+            CREATE TRIGGER IF NOT EXISTS transcript_fts_insert
+                AFTER INSERT ON transcript_segments BEGIN
+                    INSERT INTO transcript_fts(rowid, text, session_id, segment_id)
+                    VALUES (new.rowid, new.text, new.session_id, new.segment_id);
+                END;
+
+            CREATE TRIGGER IF NOT EXISTS transcript_fts_delete
+                AFTER DELETE ON transcript_segments BEGIN
+                    INSERT INTO transcript_fts(transcript_fts, rowid, text, session_id, segment_id)
+                    VALUES ('delete', old.rowid, old.text, old.session_id, old.segment_id);
+                END;
+
+            CREATE TRIGGER IF NOT EXISTS transcript_fts_update
+                AFTER UPDATE ON transcript_segments BEGIN
+                    INSERT INTO transcript_fts(transcript_fts, rowid, text, session_id, segment_id)
+                    VALUES ('delete', old.rowid, old.text, old.session_id, old.segment_id);
+                    INSERT INTO transcript_fts(rowid, text, session_id, segment_id)
+                    VALUES (new.rowid, new.text, new.session_id, new.segment_id);
+                END;
+
+            DELETE FROM schema_version;
+            INSERT INTO schema_version (version) VALUES (2);
+        ")?;
+    }
+
     Ok(())
 }
 

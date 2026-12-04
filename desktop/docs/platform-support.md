@@ -4,17 +4,18 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Microphone capture | Scaffolded | Via `cpal` — requires `NSMicrophoneUsageDescription` entitlement |
-| System audio capture | Scaffolded (Phase 4) | Via ScreenCaptureKit; requires macOS 12.3+ and Screen Recording permission |
+| Microphone capture | Implemented | Via `cpal` — requires `NSMicrophoneUsageDescription` entitlement |
+| System audio capture | Implemented | Via ScreenCaptureKit (`screencapturekit` crate); requires macOS 12.3+ and Screen Recording permission |
 | SQLite persistence | Implemented | Via `rusqlite` (bundled) |
 | Crash recovery | Implemented | Detects interrupted sessions on startup |
-| Build | Not verified | Requires Rust toolchain |
+| Durable audio segments | Pending M2 | Audio not yet written to disk — crash loses audio |
+| Build | Not verified | Requires Rust toolchain (`rustup`) |
 
 **Required permissions**:
 - Microphone: granted via macOS permission dialog on first use
 - Screen & System Audio Recording: manual grant in System Settings → Privacy & Security → Screen & System Audio Recording (macOS 13+)
 
-**Known limitation**: The ScreenCaptureKit Phase 4 adapter is a stub. System audio capture will return an error until the Swift/ObjC bridge is implemented.
+**Note**: ScreenCaptureKit capture is implemented (`audio/macos/mod.rs`) but untested end-to-end. Verify on macOS 13+ Ventura and later.
 
 ---
 
@@ -38,13 +39,14 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Microphone capture | Scaffolded | Via `cpal` + WASAPI backend |
-| System audio capture | Scaffolded (Phase 4) | Via WASAPI loopback |
+| Microphone capture | Implemented | Via `cpal` + WASAPI backend |
+| System audio capture | Implemented | Via WASAPI loopback (`audio/windows/mod.rs`); naive decimation — upgrade to `rubato` in M3 |
 | SQLite persistence | Implemented | Via `rusqlite` (bundled) |
 | Crash recovery | Implemented | |
-| Build | Not verified | Requires Visual Studio Build Tools |
+| Durable audio segments | Pending M2 | Audio not yet written to disk — crash loses audio |
+| Build | Not verified | Requires Visual Studio Build Tools 2022 + Windows 10 SDK |
 
-**Known limitation**: The WASAPI loopback adapter is a stub. Enable the `windows-system-audio` feature and implement the capture loop to complete Phase 4.
+**Note**: WASAPI loopback capture is implemented but untested end-to-end. The resampler uses naive decimation (no anti-aliasing filter); replace with `rubato` in M3 to reduce aliasing on wide-bandwidth meeting audio.
 
 ---
 
