@@ -5,6 +5,7 @@ mod audio;
 mod recovery;
 mod stt;
 mod recorder;
+mod jobs;
 
 use tauri::Manager;
 
@@ -40,9 +41,11 @@ pub fn run() {
                 );
             }
 
+            let stt_arc = std::sync::Arc::new(stt::SttProcessor::new());
+            jobs::JobRunner::start(db.clone(), std::sync::Arc::clone(&stt_arc));
             app.manage(db);
             app.manage(audio::AudioCaptureManager::new());
-            app.manage(std::sync::Arc::new(stt::SttProcessor::new()));
+            app.manage(stt_arc);
             app.manage(std::sync::Arc::new(recorder::RecorderManager::new()));
             Ok(())
         })
@@ -78,6 +81,7 @@ pub fn run() {
             commands::permissions::cmd_open_mic_settings,
             commands::stt::cmd_stt_setup,
             commands::stt::cmd_poll_stt_segments,
+            commands::jobs::cmd_list_jobs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

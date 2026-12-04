@@ -6,10 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { v4 as uuidv4 } from "../../utils/uuid";
 import type { TranscriptSegment } from "../../types";
-import {
-  getTranscriptSegments,
-  saveTranscriptSegments,
-} from "../../storage/ipc";
+import { getTranscriptSegments } from "../../storage/ipc";
 
 export type SttStatus = "idle" | "loading" | "ready" | "error";
 
@@ -119,8 +116,8 @@ export function useTranscription(sessionId: string | null) {
 
           if (mapped.length === 0) return prev;
 
-          // Persist to DB so resumed/continued sessions reload them.
-          void saveTranscriptSegments(mapped);
+          // Segments are now persisted in Rust immediately on production.
+          // No frontend save needed — avoids the 500 ms latency and crash-loss window.
 
           const merged = [...prev, ...mapped];
           // Deduplicate by content — guards against DB-load + poll racing on resume.

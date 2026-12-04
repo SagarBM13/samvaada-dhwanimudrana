@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use crate::stt::{SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
+use crate::storage::Database;
 
 const MODEL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
@@ -12,6 +13,7 @@ pub async fn cmd_stt_setup(
     window: Window,
     app: AppHandle,
     stt: State<'_, Arc<SttProcessor>>,
+    db: State<'_, Database>,
 ) -> Result<(), String> {
     if stt.is_model_loaded() {
         window.emit("stt-model-ready", ()).ok();
@@ -46,9 +48,10 @@ pub async fn cmd_stt_setup(
     // Load model on a blocking thread — WhisperContext::new blocks while mmap'ing the file.
     let win_clone = window.clone();
     let path_clone = model_path.clone();
+    let db_clone = (*db).clone();
     tokio::task::spawn_blocking(move || {
         log::info!("[stt] loading model into memory...");
-        let result = stt_arc.load_model(&path_clone);
+        let result = stt_arc.load_model(&path_clone, db_clone);
         log::info!("[stt] load_model returned: {:?}", result.is_ok());
         result
     })

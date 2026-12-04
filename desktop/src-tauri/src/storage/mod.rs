@@ -576,6 +576,101 @@ pub fn list_audio_segments(
     rows.collect()
 }
 
+// ── Job queue operations ──────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct JobRow {
+    pub id: i64,
+    pub session_id: String,
+    pub job_type: String,
+    pub state: String,
+    pub attempts: i64,
+    pub error_detail: Option<String>,
+}
+
+/// Enqueue a new job. Returns the new job id.
+pub fn insert_job(db: &Database, session_id: &str, job_type: &str) -> SqlResult<i64> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "INSERT INTO jobs (session_id, job_type, state, attempts)
+         VALUES (?1, ?2, 'queued', 0)",
+        params![session_id, job_type],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Atomically claim the oldest queued job: sets state → 'running', increments
+/// attempts, and returns the row. Returns None when the queue is empty.
+pub fn claim_next_job(db: &Database) -> SqlResult<Option<JobRow>> {
+    let conn = db.lock().unwrap();
+    let row: Option<JobRow> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, job_type, state, attempts, error_detail
+             FROM jobs WHERE state = 'queued'
+             ORDER BY created_at ASC LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map([], |r| {
+            Ok(JobRow {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                job_type: r.get(2)?,
+                state: r.get(3)?,
+                attempts: r.get(4)?,
+                error_detail: r.get(5)?,
+            })
+        })?;
+        rows.next().transpose()?
+    };
+
+    if let Some(ref j) = row {
+        conn.execute(
+            "UPDATE jobs SET state = 'running', attempts = attempts + 1,
+                             updated_at = unixepoch()
+             WHERE id = ?1",
+            params![j.id],
+        )?;
+    }
+    Ok(row)
+}
+
+pub fn complete_job(db: &Database, id: i64) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "UPDATE jobs SET state = 'complete', updated_at = unixepoch() WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
+}
+
+pub fn fail_job(db: &Database, id: i64, error: &str) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "UPDATE jobs SET state = 'failed', error_detail = ?1, updated_at = unixepoch()
+         WHERE id = ?2",
+        params![error, id],
+    )?;
+    Ok(())
+}
+
+pub fn list_jobs(db: &Database, session_id: &str) -> SqlResult<Vec<JobRow>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT id, session_id, job_type, state, attempts, error_detail
+         FROM jobs WHERE session_id = ?1 ORDER BY created_at ASC",
+    )?;
+    let rows = stmt.query_map(params![session_id], |r| {
+        Ok(JobRow {
+            id: r.get(0)?,
+            session_id: r.get(1)?,
+            job_type: r.get(2)?,
+            state: r.get(3)?,
+            attempts: r.get(4)?,
+            error_detail: r.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
 fn chrono_now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
