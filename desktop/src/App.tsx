@@ -58,7 +58,7 @@ export default function App() {
           <MainScreen onStatusChange={setIsRecording} />
         </div>
         <div style={screenStyle(screen === "history")}>
-          <HistoryScreen />
+          <HistoryScreen active={screen === "history"} />
         </div>
         <div style={screenStyle(screen === "settings")}>
           <SettingsScreen />

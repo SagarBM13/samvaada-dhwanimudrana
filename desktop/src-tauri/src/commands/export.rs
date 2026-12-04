@@ -63,7 +63,7 @@ pub async fn cmd_export_markdown(
     let meeting = get_meeting(&db, &session_id).map_err(|e| e.to_string())?;
     let title   = meeting.and_then(|m| m.title).unwrap_or_else(|| "Meeting".to_string());
 
-    let started = chrono_format(session.started_at);
+    let started = chrono_format(session.started_at / 1000);
     let duration = session.duration_sec.map(|d| {
         let m = (d / 60.0) as u32;
         let s = (d % 60.0) as u32;

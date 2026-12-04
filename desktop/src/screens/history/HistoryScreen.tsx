@@ -12,7 +12,11 @@ import "./HistoryScreen.css";
 
 type DetailTab = "transcript" | "notes" | "jobs";
 
-export function HistoryScreen() {
+interface HistoryScreenProps {
+  active?: boolean;
+}
+
+export function HistoryScreen({ active }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [selected, setSelected] = useState<SessionRecord | null>(null);
   const [tab, setTab] = useState<DetailTab>("transcript");
@@ -44,8 +48,10 @@ export function HistoryScreen() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    void ipc.listSessions().then(setSessions);
-  }, []);
+    if (active !== false) {
+      void ipc.listSessions().then(setSessions);
+    }
+  }, [active]);
 
   // Session list search with debounce
   useEffect(() => {
@@ -248,7 +254,7 @@ export function HistoryScreen() {
           >
             <div className="history-item-title">{s.session_id.slice(0, 8)}</div>
             <div className="history-item-date">
-              {new Date(s.started_at * 1000).toLocaleString()}
+              {new Date(s.started_at).toLocaleString()}
             </div>
             <div className="history-item-meta">
               <span className={`status-badge ${s.status}`}>{s.status}</span>
@@ -301,7 +307,7 @@ export function HistoryScreen() {
                 </button>
               </div>
               <div className="detail-meta">
-                {new Date(selected.started_at * 1000).toLocaleString()}
+                {new Date(selected.started_at).toLocaleString()}
                 {selected.duration_sec != null && (
                   <>
                     {" "}
