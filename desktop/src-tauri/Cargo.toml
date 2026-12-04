@@ -46,11 +46,14 @@ cpal = "0.15"
 whisper-rs = "0.14"
 
 # HTTP client for model download
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking", "json"] }
 futures-util = "0.3"
 
 # SHA-256 for segment integrity checks
 sha2 = "0.10"
+
+# OS keychain storage for hosted provider API keys
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 # Platform-specific system audio
 [target.'cfg(target_os = "macos")'.dependencies]

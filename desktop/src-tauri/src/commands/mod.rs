@@ -6,3 +6,4 @@ pub mod export;
 pub mod permissions;
 pub mod stt;
 pub mod jobs;
+pub mod notes;

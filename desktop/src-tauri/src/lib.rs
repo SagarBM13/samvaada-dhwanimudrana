@@ -6,6 +6,7 @@ mod recovery;
 mod stt;
 mod recorder;
 mod jobs;
+mod llm;
 
 use tauri::Manager;
 
@@ -82,6 +83,10 @@ pub fn run() {
             commands::stt::cmd_stt_setup,
             commands::stt::cmd_poll_stt_segments,
             commands::jobs::cmd_list_jobs,
+            commands::notes::cmd_generate_notes,
+            commands::notes::cmd_list_notes,
+            commands::notes::cmd_set_api_key,
+            commands::notes::cmd_has_api_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

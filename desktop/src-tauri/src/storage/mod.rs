@@ -671,6 +671,84 @@ pub fn list_jobs(db: &Database, session_id: &str) -> SqlResult<Vec<JobRow>> {
     rows.collect()
 }
 
+// ── Notes operations ──────────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NoteRow {
+    pub id: i64,
+    pub session_id: String,
+    pub summary_json: Option<String>,
+    pub provider: String,
+    pub model_id: Option<String>,
+    pub status: String,
+    pub error_detail: Option<String>,
+    pub created_at: i64,
+}
+
+pub fn insert_note(db: &Database, session_id: &str, provider: &str) -> SqlResult<i64> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "INSERT INTO notes (session_id, provider, status) VALUES (?1, ?2, 'pending')",
+        params![session_id, provider],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_note_status(
+    db: &Database,
+    id: i64,
+    status: &str,
+    summary_json: Option<&str>,
+    model_id: Option<&str>,
+    error_detail: Option<&str>,
+) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "UPDATE notes SET status = ?1,
+                          summary_json = COALESCE(?2, summary_json),
+                          model_id = COALESCE(?3, model_id),
+                          error_detail = ?4
+         WHERE id = ?5",
+        params![status, summary_json, model_id, error_detail, id],
+    )?;
+    Ok(())
+}
+
+pub fn list_notes(db: &Database, session_id: &str) -> SqlResult<Vec<NoteRow>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT id, session_id, summary_json, provider, model_id, status, error_detail, created_at
+         FROM notes WHERE session_id = ?1 ORDER BY created_at DESC",
+    )?;
+    let rows = stmt.query_map(params![session_id], map_note_row)?;
+    rows.collect()
+}
+
+/// Returns the oldest pending/generating notes row for a session (used by job runner).
+pub fn get_pending_note(db: &Database, session_id: &str) -> SqlResult<Option<NoteRow>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT id, session_id, summary_json, provider, model_id, status, error_detail, created_at
+         FROM notes WHERE session_id = ?1 AND status IN ('pending', 'generating')
+         ORDER BY created_at ASC LIMIT 1",
+    )?;
+    let mut rows = stmt.query_map(params![session_id], map_note_row)?;
+    Ok(rows.next().transpose()?)
+}
+
+fn map_note_row(r: &rusqlite::Row<'_>) -> SqlResult<NoteRow> {
+    Ok(NoteRow {
+        id:           r.get(0)?,
+        session_id:   r.get(1)?,
+        summary_json: r.get(2)?,
+        provider:     r.get(3)?,
+        model_id:     r.get(4)?,
+        status:       r.get(5)?,
+        error_detail: r.get(6)?,
+        created_at:   r.get(7)?,
+    })
+}
+
 fn chrono_now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

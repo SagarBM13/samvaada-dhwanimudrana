@@ -10,9 +10,11 @@ use crate::storage::{
     Database, JobRow,
     claim_next_job, complete_job, fail_job,
     list_audio_segments, save_transcript_segment,
+    get_transcript_segments, get_pending_note, update_note_status,
     TranscriptSegmentRow,
 };
 use crate::stt::SttProcessor;
+use crate::llm::LlmClient;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_ATTEMPTS: i64 = 3;
@@ -73,7 +75,8 @@ impl JobRunner {
 fn dispatch(job: &JobRow, db: &Database, stt: &SttProcessor) -> Result<(), String> {
     match job.job_type.as_str() {
         "final_transcribe" => run_final_transcribe(&job.session_id, db, stt),
-        other => Err(format!("unknown job type: {other}")),
+        "summarize"        => run_summarize(&job.session_id, db),
+        other              => Err(format!("unknown job type: {other}")),
     }
 }
 
@@ -122,6 +125,52 @@ fn run_final_transcribe(
     }
 
     Ok(())
+}
+
+/// Generate AI meeting notes for a session.
+/// Finds the pending notes row, calls the LLM provider, and stores the result.
+fn run_summarize(session_id: &str, db: &Database) -> Result<(), String> {
+    let note = get_pending_note(db, session_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no pending notes row for session {session_id}"))?;
+
+    // Mark as generating so the UI can show progress.
+    update_note_status(db, note.id, "generating", None, None, None)
+        .map_err(|e| e.to_string())?;
+
+    let segments = get_transcript_segments(db, session_id)
+        .map_err(|e| e.to_string())?;
+
+    if segments.is_empty() {
+        update_note_status(db, note.id, "failed", None, None, Some("no transcript segments found"))
+            .map_err(|e| e.to_string())?;
+        return Err("no transcript segments found".to_string());
+    }
+
+    let transcript: String = segments.iter()
+        .filter(|s| s.is_final)
+        .map(|s| s.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let client = LlmClient::from_provider_str(&note.provider)?;
+    let model_id = client.model_id();
+
+    log::info!("[jobs:summarize] session={session_id} provider={} words={}",
+        note.provider, transcript.split_whitespace().count());
+
+    match client.generate_notes(&transcript) {
+        Ok(json) => {
+            update_note_status(db, note.id, "complete", Some(&json), Some(&model_id), None)
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        Err(e) => {
+            update_note_status(db, note.id, "failed", None, None, Some(&e))
+                .map_err(|e2| e2.to_string())?;
+            Err(e)
+        }
+    }
 }
 
 /// Read a 16-bit PCM WAV file and return f32 samples.
