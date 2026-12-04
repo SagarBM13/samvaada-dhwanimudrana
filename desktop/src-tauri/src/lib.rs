@@ -87,6 +87,13 @@ pub fn run() {
             commands::notes::cmd_list_notes,
             commands::notes::cmd_set_api_key,
             commands::notes::cmd_has_api_key,
+            commands::meeting::cmd_rename_session,
+            commands::meeting::cmd_get_meeting,
+            commands::meeting::cmd_search_transcript,
+            commands::meeting::cmd_retry_job,
+            commands::meeting::cmd_list_jobs_for_session,
+            commands::meeting::cmd_get_storage_stats,
+            commands::export::cmd_export_markdown,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

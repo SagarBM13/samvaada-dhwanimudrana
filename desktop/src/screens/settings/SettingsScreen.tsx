@@ -1,22 +1,21 @@
 import { useEffect, useState } from "react";
-import type { AudioDevice } from "../../types";
+import type { AudioDevice, StorageStats } from "../../types";
 import * as ipc from "../../storage/ipc";
 import "./SettingsScreen.css";
 
 export function SettingsScreen() {
   const [devices, setDevices] = useState<AudioDevice[]>([]);
-  const [loadingDevices, setLoadingDevices] = useState(false);
-  const model = "ggml-tiny";
+  const [loadingDevices, setLoading] = useState(false);
+  const model = "ggml-small-q5_1";
 
   const refreshDevices = async () => {
-    setLoadingDevices(true);
+    setLoading(true);
     try {
-      const devs = await ipc.listAudioDevices();
-      setDevices(devs);
+      setDevices(await ipc.listAudioDevices());
     } catch (e) {
       console.error("Failed to list devices:", e);
     } finally {
-      setLoadingDevices(false);
+      setLoading(false);
     }
   };
 
@@ -61,8 +60,7 @@ export function SettingsScreen() {
           <div className="device-group-label">System Audio</div>
           {sysDevices.length === 0 && (
             <div className="device-empty">
-              System audio capture not available on this platform or
-              configuration.
+              System audio capture not available.
             </div>
           )}
           {sysDevices.map((d) => (
@@ -80,22 +78,18 @@ export function SettingsScreen() {
       <section className="settings-section">
         <h3 className="settings-section-title">Transcription Model</h3>
         <p className="settings-desc">
-          The model is downloaded from HuggingFace on first use and cached
-          locally. After the initial download, transcription works offline.
+          Downloaded on first use from HuggingFace. After download, works fully
+          offline.
         </p>
         <div className="settings-field">
           <label className="settings-label">Active model</label>
-          <span className="settings-input" style={{ opacity: 0.6 }}>
-            {model} (built-in)
-          </span>
-        </div>
-        <div className="settings-models-info">
-          <div className="model-option">
-            <code>ggml-tiny</code> — active · ~75 MB · Metal-accelerated on
-            Apple Silicon
-          </div>
+          <code className="settings-code">{model}</code>
         </div>
       </section>
+
+      <ApiKeysSection />
+
+      <StorageSection />
 
       <section className="settings-section">
         <h3 className="settings-section-title">Platform Information</h3>
@@ -104,6 +98,195 @@ export function SettingsScreen() {
     </div>
   );
 }
+
+// ── API Keys ──────────────────────────────────────────────────────────────────
+
+function ApiKeysSection() {
+  const [groqKey, setGroqKey] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
+  const [groqSet, setGroqSet] = useState(false);
+  const [geminiSet, setGeminiSet] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void Promise.all([
+      ipc.hasApiKey("groq").then(setGroqSet),
+      ipc.hasApiKey("gemini").then(setGeminiSet),
+    ]);
+  }, []);
+
+  const save = async (provider: "groq" | "gemini", key: string) => {
+    if (!key.trim()) return;
+    setSaving(provider);
+    try {
+      await ipc.setApiKey(provider, key.trim());
+      if (provider === "groq") {
+        setGroqSet(true);
+        setGroqKey("");
+      } else {
+        setGeminiSet(true);
+        setGeminiKey("");
+      }
+      flash("API key saved to OS keychain");
+    } catch (e) {
+      flash(`Error: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const flash = (m: string) => {
+    setMsg(m);
+    setTimeout(() => setMsg(null), 2500);
+  };
+
+  return (
+    <section className="settings-section">
+      <h3 className="settings-section-title">AI Notes — API Keys</h3>
+      <p className="settings-desc">
+        Keys are stored in the OS keychain (never transmitted until you generate
+        notes). Leave blank to keep the existing key.
+      </p>
+      {msg && <div className="settings-msg">{msg}</div>}
+
+      <ApiKeyField
+        label="Groq"
+        hint="groq.com · fast inference · free tier"
+        value={groqKey}
+        isSet={groqSet}
+        isSaving={saving === "groq"}
+        onChange={setGroqKey}
+        onSave={() => void save("groq", groqKey)}
+      />
+
+      <ApiKeyField
+        label="Google Gemini"
+        hint="aistudio.google.com · Gemini Flash"
+        value={geminiKey}
+        isSet={geminiSet}
+        isSaving={saving === "gemini"}
+        onChange={setGeminiKey}
+        onSave={() => void save("gemini", geminiKey)}
+      />
+    </section>
+  );
+}
+
+interface ApiKeyFieldProps {
+  label: string;
+  hint: string;
+  value: string;
+  isSet: boolean;
+  isSaving: boolean;
+  onChange: (v: string) => void;
+  onSave: () => void;
+}
+
+function ApiKeyField({
+  label,
+  hint,
+  value,
+  isSet,
+  isSaving,
+  onChange,
+  onSave,
+}: ApiKeyFieldProps) {
+  return (
+    <div className="api-key-field">
+      <div className="api-key-header">
+        <span className="api-key-label">{label}</span>
+        {isSet && <span className="api-key-set-badge">✓ set</span>}
+        <span className="api-key-hint">{hint}</span>
+      </div>
+      <div className="api-key-row">
+        <input
+          className="api-key-input"
+          type="password"
+          placeholder={isSet ? "Replace existing key…" : "Paste API key…"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && onSave()}
+        />
+        <button
+          className="settings-btn"
+          disabled={!value.trim() || isSaving}
+          onClick={onSave}
+        >
+          {isSaving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Storage ───────────────────────────────────────────────────────────────────
+
+function StorageSection() {
+  const [stats, setStats] = useState<StorageStats | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const refresh = async () => {
+    setLoading(true);
+    try {
+      setStats(await ipc.getStorageStats());
+    } catch {
+      /* non-fatal */
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  return (
+    <section className="settings-section">
+      <h3 className="settings-section-title">Storage</h3>
+      <button
+        className="settings-btn"
+        onClick={() => void refresh()}
+        disabled={loading}
+      >
+        {loading ? "Loading…" : "Refresh"}
+      </button>
+      {stats && (
+        <div className="storage-rows">
+          <StorageRow label="Recordings" bytes={stats.sessions_bytes} />
+          <StorageRow label="Models" bytes={stats.models_bytes} />
+          <StorageRow label="Total" bytes={stats.total_bytes} bold />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StorageRow({
+  label,
+  bytes,
+  bold,
+}: {
+  label: string;
+  bytes: number;
+  bold?: boolean;
+}) {
+  return (
+    <div className={`storage-row ${bold ? "bold" : ""}`}>
+      <span className="storage-label">{label}</span>
+      <span className="storage-value">{fmtBytes(bytes)}</span>
+    </div>
+  );
+}
+
+function fmtBytes(b: number): string {
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+  return `${(b / 1024 ** 3).toFixed(2)} GB`;
+}
+
+// ── Platform Info ─────────────────────────────────────────────────────────────
 
 function PlatformInfo() {
   const [info, setInfo] = useState<Record<string, string>>({});

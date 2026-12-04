@@ -155,3 +155,99 @@
 .platform-value {
   color: var(--text);
 }
+
+/* ── API Keys ── */
+.api-key-field {
+  margin-bottom: 16px;
+}
+
+.api-key-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.api-key-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.api-key-set-badge {
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--success);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.api-key-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
+.api-key-row {
+  display: flex;
+  gap: 8px;
+}
+
+.api-key-input {
+  flex: 1;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.api-key-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.settings-code {
+  font-family: monospace;
+  font-size: 13px;
+  background: var(--surface);
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.settings-msg {
+  font-size: 12px;
+  color: var(--success);
+  background: rgba(34, 197, 94, 0.1);
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+
+/* ── Storage ── */
+.storage-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.storage-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.storage-row.bold .storage-label,
+.storage-row.bold .storage-value {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.storage-label { color: var(--text-muted); }
+.storage-value { font-variant-numeric: tabular-nums; color: var(--text); }

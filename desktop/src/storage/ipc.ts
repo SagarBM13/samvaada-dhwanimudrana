@@ -11,6 +11,11 @@ import type {
   AudioDevice,
   StartCaptureResult,
   CaptureStatusResponse,
+  MeetingRecord,
+  NoteRecord,
+  JobRecord,
+  SearchResult,
+  StorageStats,
 } from "../types";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -261,4 +266,66 @@ export async function requestMicPermission(): Promise<MicPermissionStatus> {
 /** Opens System Settings → Privacy & Security → Microphone. */
 export async function openMicSettings(): Promise<void> {
   await invoke("cmd_open_mic_settings");
+}
+
+// ── Meetings ──────────────────────────────────────────────────────────────────
+
+export async function renameSession(
+  sessionId: string,
+  title: string,
+): Promise<void> {
+  await invoke("cmd_rename_session", {
+    input: { session_id: sessionId, title },
+  });
+}
+
+export async function getMeeting(
+  sessionId: string,
+): Promise<MeetingRecord | null> {
+  return invoke<MeetingRecord | null>("cmd_get_meeting", { sessionId });
+}
+
+export async function searchTranscript(query: string): Promise<SearchResult[]> {
+  return invoke<SearchResult[]>("cmd_search_transcript", { query });
+}
+
+export async function retryJob(jobId: number): Promise<void> {
+  await invoke("cmd_retry_job", { jobId });
+}
+
+export async function listJobsForSession(
+  sessionId: string,
+): Promise<JobRecord[]> {
+  return invoke<JobRecord[]>("cmd_list_jobs_for_session", { sessionId });
+}
+
+export async function getStorageStats(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_get_storage_stats");
+}
+
+export async function exportMarkdown(sessionId: string): Promise<string> {
+  return invoke<string>("cmd_export_markdown", { sessionId });
+}
+
+// ── AI Notes ──────────────────────────────────────────────────────────────────
+
+export async function generateNotes(
+  sessionId: string,
+  provider: "local" | "groq" | "gemini",
+): Promise<number> {
+  return invoke<number>("cmd_generate_notes", {
+    input: { session_id: sessionId, provider },
+  });
+}
+
+export async function listNotes(sessionId: string): Promise<NoteRecord[]> {
+  return invoke<NoteRecord[]>("cmd_list_notes", { sessionId });
+}
+
+export async function setApiKey(provider: string, key: string): Promise<void> {
+  await invoke("cmd_set_api_key", { input: { provider, key } });
+}
+
+export async function hasApiKey(provider: string): Promise<boolean> {
+  return invoke<boolean>("cmd_has_api_key", { provider });
 }

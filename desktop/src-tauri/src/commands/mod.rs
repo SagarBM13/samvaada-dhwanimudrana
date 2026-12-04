@@ -7,3 +7,4 @@ pub mod permissions;
 pub mod stt;
 pub mod jobs;
 pub mod notes;
+pub mod meeting;

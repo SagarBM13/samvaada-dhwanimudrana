@@ -671,6 +671,83 @@ pub fn list_jobs(db: &Database, session_id: &str) -> SqlResult<Vec<JobRow>> {
     rows.collect()
 }
 
+// ── Meeting metadata operations ───────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MeetingRow {
+    pub session_id: String,
+    pub title: Option<String>,
+}
+
+pub fn upsert_meeting_title(db: &Database, session_id: &str, title: &str) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "INSERT INTO meetings (session_id, title) VALUES (?1, ?2)
+         ON CONFLICT(session_id) DO UPDATE SET title = excluded.title",
+        params![session_id, title],
+    )?;
+    Ok(())
+}
+
+pub fn get_meeting(db: &Database, session_id: &str) -> SqlResult<Option<MeetingRow>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT session_id, title FROM meetings WHERE session_id = ?1",
+    )?;
+    let mut rows = stmt.query_map(params![session_id], |r| {
+        Ok(MeetingRow { session_id: r.get(0)?, title: r.get(1)? })
+    })?;
+    Ok(rows.next().transpose()?)
+}
+
+// ── FTS5 search ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SearchResultRow {
+    pub session_id: String,
+    pub snippet: String,
+    pub start_time_sec: f64,
+}
+
+pub fn search_transcript(
+    db: &Database,
+    query: &str,
+    limit: i64,
+) -> SqlResult<Vec<SearchResultRow>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT ts.session_id,
+                snippet(transcript_fts, 0, '<<', '>>', '...', 12) AS snippet,
+                ts.start_time_sec
+         FROM transcript_fts
+         JOIN transcript_segments ts ON ts.rowid = transcript_fts.rowid
+         WHERE transcript_fts MATCH ?1
+         ORDER BY rank
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![query, limit], |r| {
+        Ok(SearchResultRow {
+            session_id:    r.get(0)?,
+            snippet:       r.get(1)?,
+            start_time_sec: r.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+// ── Job retry ─────────────────────────────────────────────────────────────────
+
+pub fn retry_job(db: &Database, job_id: i64) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "UPDATE jobs SET state = 'queued', attempts = 0, error_detail = NULL,
+                         updated_at = unixepoch()
+         WHERE id = ?1 AND state = 'failed'",
+        params![job_id],
+    )?;
+    Ok(())
+}
+
 // ── Notes operations ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

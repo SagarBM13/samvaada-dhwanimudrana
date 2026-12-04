@@ -67,6 +67,50 @@ export interface CaptureStatusResponse {
   system: string;
 }
 
+export interface MeetingRecord {
+  session_id: string;
+  title: string | null;
+}
+
+export interface NoteRecord {
+  id: number;
+  session_id: string;
+  summary_json: string | null;
+  provider: string;
+  model_id: string | null;
+  status: "pending" | "generating" | "complete" | "failed";
+  error_detail: string | null;
+  created_at: number;
+}
+
+export interface JobRecord {
+  id: number;
+  session_id: string;
+  job_type: string;
+  state: "queued" | "running" | "complete" | "failed";
+  attempts: number;
+  error_detail: string | null;
+}
+
+export interface SearchResult {
+  session_id: string;
+  snippet: string;
+  start_time_sec: number;
+}
+
+export interface StorageStats {
+  sessions_bytes: number;
+  models_bytes: number;
+  total_bytes: number;
+}
+
+export interface NotesContent {
+  summary: string;
+  decisions: string[];
+  action_items: Array<{ task: string; owner: string }>;
+  open_questions: string[];
+}
+
 export interface StartCaptureResult {
   mic_started: boolean;
   mic_error?: string;
