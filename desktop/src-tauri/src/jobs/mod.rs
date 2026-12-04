@@ -23,8 +23,10 @@ pub struct JobRunner;
 
 impl JobRunner {
     /// Spawn the background poll task. Call once from `lib.rs` setup.
+    /// Uses `tauri::async_runtime::spawn` so it works inside Tauri's `.setup()`
+    /// closure, before the raw Tokio reactor is running.
     pub fn start(db: Database, stt: Arc<SttProcessor>) {
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             log::info!("[jobs] runner started");
             loop {
                 sleep(POLL_INTERVAL).await;
