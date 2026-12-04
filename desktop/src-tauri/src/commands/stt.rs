@@ -56,8 +56,7 @@ pub async fn cmd_stt_setup(
         result
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e)?;
+    .map_err(|e| e.to_string())??;
 
     log::info!("[stt] emitting stt-model-ready");
     win_clone.emit("stt-model-ready", ()).ok();
@@ -113,8 +112,8 @@ async fn download_model(
             .map_err(|e| format!("Write error: {e}"))?;
         downloaded += chunk.len() as u64;
 
-        if total_bytes > 0 {
-            let pct = (downloaded * 100 / total_bytes) as u8;
+        if let Some(pct) = (downloaded * 100).checked_div(total_bytes) {
+            let pct = pct as u8;
             if pct != last_pct {
                 last_pct = pct;
                 window

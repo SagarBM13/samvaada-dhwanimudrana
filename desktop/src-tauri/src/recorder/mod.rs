@@ -77,7 +77,7 @@ impl SegmentWriter {
             }
             return;
         }
-        let remaining: Vec<f32> = inner.pending.drain(..).collect();
+        let remaining = std::mem::take(&mut inner.pending);
         if let Err(e) = inner.write_chunk(&remaining, db) {
             log::error!("[recorder:{}] flush write error: {e}", inner.source);
         }

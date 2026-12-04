@@ -265,7 +265,7 @@ pub fn get_session(db: &Database, session_id: &str) -> SqlResult<Option<SessionR
          FROM sessions WHERE session_id = ?1"
     )?;
     let mut rows = stmt.query_map(params![session_id], map_session_row)?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 pub fn list_sessions(db: &Database) -> SqlResult<Vec<SessionRow>> {
@@ -290,7 +290,7 @@ pub fn find_interrupted_session(db: &Database) -> SqlResult<Option<SessionRow>> 
          LIMIT 1"
     )?;
     let mut rows = stmt.query_map([], map_session_row)?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 pub fn delete_session(db: &Database, session_id: &str) -> SqlResult<()> {
@@ -697,7 +697,7 @@ pub fn get_meeting(db: &Database, session_id: &str) -> SqlResult<Option<MeetingR
     let mut rows = stmt.query_map(params![session_id], |r| {
         Ok(MeetingRow { session_id: r.get(0)?, title: r.get(1)? })
     })?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 // ── FTS5 search ───────────────────────────────────────────────────────────────
@@ -810,7 +810,7 @@ pub fn get_pending_note(db: &Database, session_id: &str) -> SqlResult<Option<Not
          ORDER BY created_at ASC LIMIT 1",
     )?;
     let mut rows = stmt.query_map(params![session_id], map_note_row)?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 fn map_note_row(r: &rusqlite::Row<'_>) -> SqlResult<NoteRow> {

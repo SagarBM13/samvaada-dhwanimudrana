@@ -157,7 +157,7 @@ export class SessionManager {
     liveSegmentCount: number;
   }): Promise<void> {
     if (!this._sessionId) return;
-    await ipc.stopCapture();
+    await ipc.stopCapture(this._sessionId);
     this.setStatus("FINALIZING");
     await ipc.updateSessionStatus(this._sessionId, "finalizing");
     await ipc.updateSessionStats(

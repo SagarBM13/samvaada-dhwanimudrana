@@ -185,8 +185,8 @@ export async function startCapture(
   });
 }
 
-export async function stopCapture(): Promise<void> {
-  await invoke("cmd_stop_capture");
+export async function stopCapture(sessionId?: string): Promise<void> {
+  await invoke("cmd_stop_capture", { sessionId: sessionId ?? null });
 }
 
 export async function getCaptureStatus(): Promise<CaptureStatusResponse> {

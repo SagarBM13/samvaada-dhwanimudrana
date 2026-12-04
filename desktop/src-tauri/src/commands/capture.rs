@@ -114,32 +114,27 @@ pub fn cmd_start_capture(
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct StopCaptureInput {
-    pub session_id: String,
-}
-
 #[tauri::command]
 pub fn cmd_stop_capture(
     manager: State<'_, AudioCaptureManager>,
     stt: State<'_, Arc<SttProcessor>>,
     recorder: State<'_, Arc<RecorderManager>>,
     db: State<'_, Database>,
-    input: StopCaptureInput,
+    // Present only for a final stop; absent for pause (no job enqueued).
+    session_id: Option<String>,
 ) -> Result<(), String> {
     manager.mic.lock().unwrap().stop()?;
     if let Some(adapter) = manager.system.lock().unwrap().as_mut() {
         let _ = adapter.stop();
     }
-    // Flush remaining audio to disk before stopping STT.
-    recorder.stop_session(&*db);
-    // Flush remaining audio and deactivate session.
+    recorder.stop_session(&db);
     stt.stop_session();
-    // Enqueue final transcription pass over stored WAV segments.
-    if let Err(e) = insert_job(&*db, &input.session_id, "final_transcribe") {
-        log::error!("[capture] failed to enqueue final_transcribe job: {e}");
-    } else {
-        log::info!("[capture] final_transcribe job queued for session {}", input.session_id);
+    if let Some(sid) = session_id {
+        if let Err(e) = insert_job(&db, &sid, "final_transcribe") {
+            log::error!("[capture] failed to enqueue final_transcribe job: {e}");
+        } else {
+            log::info!("[capture] final_transcribe job queued for session {sid}");
+        }
     }
     Ok(())
 }

@@ -402,12 +402,7 @@ fn inference_loop(
 
     log::info!("[stt:{source}] inference loop ready");
 
-    loop {
-        let req = match rx.recv() {
-            Ok(r) => r,
-            Err(_) => break,
-        };
-
+    while let Ok(req) = rx.recv() {
         if rms(&req.samples) < 0.008 {
             continue;
         }
