@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [master]
 
+# A newer push to the same branch cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ── TypeScript + Vitest (fast, runs everywhere) ────────────────────────────
   frontend:
@@ -58,6 +63,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          # Keep compiled dependencies even when tests fail, so retries are fast.
+          cache-on-failure: true
 
       # macOS: install system audio dependencies
       - name: Install macOS deps
@@ -71,33 +78,17 @@ jobs:
         if: runner.os == 'Windows'
         run: echo "MSVC build tools pre-installed"
 
-      # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
-      # Restore and save separately so the slow sidecar build is kept even
-      # when a later step fails (actions/cache only saves on success).
-      - name: Restore llama-server sidecar
-        id: sidecar-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
-
-      - name: Build llama-server sidecar (macOS)
-        if: runner.os == 'macOS'
+      # Tauri only checks that the local-AI sidecar file exists; nothing here
+      # runs it. A placeholder skips the slow llama.cpp build. The real
+      # binary is built by sidecar.yml (when its scripts change) and release.yml.
+      - name: Placeholder llama-server sidecar
+        shell: bash
         working-directory: desktop
-        run: ./scripts/build-llama-server.sh
-
-      - name: Build llama-server sidecar (Windows)
-        if: runner.os == 'Windows'
-        working-directory: desktop
-        shell: pwsh
-        run: ./scripts/build-llama-server.ps1
-
-      - name: Save llama-server sidecar
-        if: steps.sidecar-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          ext=""; [[ "$RUNNER_OS" == "Windows" ]] && ext=".exe"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/llama-server-$triple$ext"
 
       - name: Cargo test (unit)
         run: cargo test --lib --all
@@ -137,37 +128,23 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          # Keep compiled dependencies even when tests fail, so retries are fast.
+          cache-on-failure: true
 
       - name: Install Node dependencies
         run: npm ci
 
-      # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
-      # Restore and save separately so the slow sidecar build is kept even
-      # when a later step fails (actions/cache only saves on success).
-      - name: Restore llama-server sidecar
-        id: sidecar-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
-
-      - name: Build llama-server sidecar (macOS)
-        if: runner.os == 'macOS'
+      # Tauri only checks that the local-AI sidecar file exists; nothing here
+      # runs it. A placeholder skips the slow llama.cpp build. The real
+      # binary is built by sidecar.yml (when its scripts change) and release.yml.
+      - name: Placeholder llama-server sidecar
+        shell: bash
         working-directory: desktop
-        run: ./scripts/build-llama-server.sh
-
-      - name: Build llama-server sidecar (Windows)
-        if: runner.os == 'Windows'
-        working-directory: desktop
-        shell: pwsh
-        run: ./scripts/build-llama-server.ps1
-
-      - name: Save llama-server sidecar
-        if: steps.sidecar-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          ext=""; [[ "$RUNNER_OS" == "Windows" ]] && ext=".exe"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/llama-server-$triple$ext"
 
       - name: Tauri build (no bundle — compile check only)
         run: npx tauri build --no-bundle

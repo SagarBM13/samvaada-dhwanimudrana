@@ -1,0 +1,52 @@
+name: Sidecar build
+
+# Builds the real llama-server sidecar only when its build scripts change.
+# CI uses a placeholder; release.yml builds the binary that ships.
+on:
+  push:
+    branches: [master, feature/**]
+    paths:
+      - 'desktop/scripts/build-llama-server.*'
+      - '.github/workflows/sidecar.yml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'desktop/scripts/build-llama-server.*'
+      - '.github/workflows/sidecar.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: sidecar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: llama-server (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/build-llama-server.sh
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-llama-server.ps1
+
+      - name: Check the binary runs
+        shell: bash
+        run: |
+          bin="$(ls src-tauri/binaries/llama-server-* | grep -v '\.tag$' | head -1)"
+          "$bin" --version

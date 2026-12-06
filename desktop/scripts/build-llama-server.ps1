@@ -33,7 +33,7 @@ cmake -S $Src -B $Build `
   -DLLAMA_BUILD_EXAMPLES=OFF `
   -DLLAMA_BUILD_SERVER=ON
 
-cmake --build $Build --config Release --target llama-server
+cmake --build $Build --config Release --target llama-server --parallel
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item (Join-Path $Build "bin/Release/llama-server.exe") $Out -Force
