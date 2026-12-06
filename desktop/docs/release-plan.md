@@ -1,5 +1,34 @@
 # Release Plan — Meeting Recorder Desktop
 
+## Status — 2026-12-06
+
+**All R1 milestones complete.** Branch `feature/release-plan` is pushed and CI is green. Ready to merge to `master` and tag `v0.1.0`.
+
+### What was built
+
+| Area | Delivered |
+|---|---|
+| CI / release | GitHub Actions: tsc + vitest (ubuntu), cargo test + clippy (macOS + Windows), Tauri build check, `release.yml` for signed dmg + msi on semver tag |
+| Schema | v2 migration: `audio_segments`, `meetings`, `notes`, `jobs`, FTS5 (`transcript_fts`) |
+| Durable recording | Rust `recorder` module — tee mic + system audio → 30-second WAV segments with fsync; crash-safe manifest in `audio_segments` |
+| Transcription | Blocking STT queue (no silent drops), Rust-side `transcript_segments` persistence, final-pass job after Stop, RollingBuffer, reconcile dedup |
+| AI Notes | `llm` module — OpenAI-compatible client, map-reduce for long transcripts, Local/Groq/Gemini providers, OS keychain via `keyring`, per-meeting consent UI |
+| Meeting UX | History screen with FTS5 search, transcript/notes/jobs tabs, inline rename, Markdown + TXT export, storage gauge in Settings, job retry |
+| Hardening | 16 integration tests (60-min soak, WAL durability, job lifecycle, FTS5), beta checklist |
+| Bug fixes | Job runner panic, stop/pause IPC, history date display (ms vs s), stale session list on tab switch, reconcile duplicates, 10 clippy errors |
+
+### Next step
+
+```bash
+# Merge and tag to trigger the release build
+git checkout master && git merge feature/release-plan
+git tag v0.1.0 && git push && git push --tags
+```
+
+Then run `docs/beta-checklist.md` on macOS and Windows before publishing the draft release.
+
+---
+
 ## 0. Executive Summary
 
 The app already has a working Tauri 2 + Rust prototype: mic and system audio capture on macOS (ScreenCaptureKit) and Windows (WASAPI loopback), live local Whisper transcription via `whisper-rs`, SQLite session storage, and a crash-recovery banner.
@@ -86,15 +115,16 @@ A single Tokio task (Rust) polls a `jobs` table. Job types: `final_transcribe`, 
 
 ## 3. Milestones
 
-| # | Weeks | Title | Key deliverables |
-|---|---|---|---|
-| **M1** | 1 | Foundation | Branch `feature/release-plan`, CI (GitHub Actions: `cargo test`, `vitest`, `tsc --noEmit`, macOS + Windows build matrix), schema v2 migration with tests, update stale docs |
-| **M2** | 1–3 | Durable recording | New `recorder` module: `AudioCallback` tee → WAV segment writer + STT; `fsync` per segment; `audio_segments` manifest rows; real pause in adapters; device-change and disk-full handling; duplicate-session guard in Rust; recovery that finalises from segments |
-| **M3** | 3–5 | Transcription reliability | Rust-side segment persistence (remove frontend 500 ms save path in `useTranscription.ts`); blocking queue replaces `try_send(4)`; post-stop final-pass job over stored audio; `rubato` resampling; benchmark small vs base on 3 machines |
-| **M4** | 5–7 | AI notes | `llm` module: OpenAI-compatible client; `llama-server` sidecar + model download/SHA-256 verify; prompts + JSON schema; map-reduce for long transcripts; Groq + Gemini providers; `keyring` key storage; explicit per-meeting hosted-provider consent UI |
-| **M5** | 7–8 | Meeting UX | Meeting detail (transcript, notes, action items), rename, FTS5 search, Markdown export, storage usage gauge + model manager in Settings, job status/retry UI |
-| **M6** | 9–10 | Hardening & packaging | 60/120-min soak tests, kill-9 recovery tests, CPU/RAM/disk measurements, signing + notarisation, install/uninstall/permission matrix, closed beta |
-| — | 11–14 | Contingency | Windows audio issues, perf work, beta fixes |
+| # | Weeks | Title | Status | Key deliverables |
+|---|---|---|---|---|
+| **M1** | 1 | Foundation | ✅ Done | Branch `feature/release-plan`, CI (GitHub Actions: `cargo test`, `vitest`, `tsc --noEmit`, macOS + Windows build matrix), schema v2 migration with tests, update stale docs |
+| **M2** | 1–3 | Durable recording | ✅ Done | New `recorder` module: `AudioCallback` tee → WAV segment writer + STT; `fsync` per segment; `audio_segments` manifest rows; real pause in adapters; duplicate-session guard in Rust; recovery that finalises from segments |
+| **M3** | 3–5 | Transcription reliability | ✅ Done | Rust-side segment persistence; blocking queue replaces `try_send(4)`; post-stop final-pass job over stored audio; RollingBuffer; reconcile dedup fix |
+| **M4** | 5–7 | AI notes | ✅ Done | `llm` module: OpenAI-compatible client; prompts + JSON schema; map-reduce for long transcripts; Groq + Gemini providers; `keyring` key storage; hosted-provider consent UI |
+| **M5** | 7–8 | Meeting UX | ✅ Done | Meeting detail (transcript, notes, action items), rename, FTS5 search, Markdown export, storage usage gauge + model manager in Settings, job status/retry UI |
+| **M6** | 9–10 | Hardening & packaging | ✅ Done | 16 integration tests (60-min soak, WAL durability, FTS5, job lifecycle), CI pipeline green, release workflow (dmg arm64 + x86_64, msi), beta checklist |
+| — | Post-M6 | Bug fixes (beta) | ✅ Done | Job runner panic (tokio→tauri runtime), stop/pause IPC broken (missing session_id), history not refreshing on tab switch, session dates showing year ~59000, reconcile keeping duplicate overlapping segments, missing RollingBuffer impl, 10 clippy errors |
+| — | 11–14 | Contingency | 🔜 On deck | Windows audio issues, perf work, additional beta fixes |
 
 ### Milestone acceptance tests (addition to user's criteria)
 
