@@ -46,7 +46,8 @@ function isBleedDuplicate(
   seg: TranscriptSegment,
   existing: TranscriptSegment[],
 ): boolean {
-  if (!seg.audio_fp) return false;
+  const fp = seg.audio_fp;
+  if (!fp) return false;
   const oppositeSource =
     seg.source === "microphone" ? "system_audio" : "microphone";
   return existing.some(
@@ -55,7 +56,7 @@ function isBleedDuplicate(
       s.audio_fp !== undefined &&
       s.start_time_sec <= seg.start_time_sec + 3 &&
       Math.abs(s.start_time_sec - seg.start_time_sec) < 10 &&
-      fpHamming(s.audio_fp, seg.audio_fp) <= 3,
+      fpHamming(s.audio_fp, fp) <= 3,
   );
 }
 

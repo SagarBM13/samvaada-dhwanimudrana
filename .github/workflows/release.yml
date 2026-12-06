@@ -30,7 +30,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: transcript/desktop
+        working-directory: desktop
 
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: transcript/desktop/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
       - name: Install Node dependencies
         run: npm ci
@@ -54,7 +54,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: transcript/desktop/src-tauri
+          workspaces: desktop/src-tauri
 
       # ── Local-AI sidecar (bundled via Tauri externalBin) ──────────────────
       - name: Build llama-server sidecar (macOS)

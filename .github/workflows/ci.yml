@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: transcript/desktop
+        working-directory: desktop
 
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: transcript/desktop/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -44,7 +44,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: transcript/desktop/src-tauri
+        working-directory: desktop/src-tauri
 
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: transcript/desktop/src-tauri
+          workspaces: desktop/src-tauri
 
       # macOS: install system audio dependencies
       - name: Install macOS deps
@@ -75,17 +75,17 @@ jobs:
       - name: Cache llama-server sidecar
         uses: actions/cache@v4
         with:
-          path: transcript/desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('transcript/desktop/scripts/build-llama-server.*') }}
+          path: desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
 
       - name: Build llama-server sidecar (macOS)
         if: runner.os == 'macOS'
-        working-directory: transcript/desktop
+        working-directory: desktop
         run: ./scripts/build-llama-server.sh
 
       - name: Build llama-server sidecar (Windows)
         if: runner.os == 'Windows'
-        working-directory: transcript/desktop
+        working-directory: desktop
         shell: pwsh
         run: ./scripts/build-llama-server.ps1
 
@@ -109,7 +109,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: transcript/desktop
+        working-directory: desktop
 
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: transcript/desktop/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -126,7 +126,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: transcript/desktop/src-tauri
+          workspaces: desktop/src-tauri
 
       - name: Install Node dependencies
         run: npm ci
@@ -135,17 +135,17 @@ jobs:
       - name: Cache llama-server sidecar
         uses: actions/cache@v4
         with:
-          path: transcript/desktop/src-tauri/binaries
-          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('transcript/desktop/scripts/build-llama-server.*') }}
+          path: desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
 
       - name: Build llama-server sidecar (macOS)
         if: runner.os == 'macOS'
-        working-directory: transcript/desktop
+        working-directory: desktop
         run: ./scripts/build-llama-server.sh
 
       - name: Build llama-server sidecar (Windows)
         if: runner.os == 'Windows'
-        working-directory: transcript/desktop
+        working-directory: desktop
         shell: pwsh
         run: ./scripts/build-llama-server.ps1
 
