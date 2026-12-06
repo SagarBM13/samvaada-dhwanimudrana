@@ -57,6 +57,14 @@
   font-weight: 600;
   color: var(--text);
   margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-title.untitled {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .history-item-date {

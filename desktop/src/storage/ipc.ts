@@ -11,7 +11,6 @@ import type {
   AudioDevice,
   StartCaptureResult,
   CaptureStatusResponse,
-  MeetingRecord,
   NoteRecord,
   JobRecord,
   SearchResult,
@@ -29,9 +28,10 @@ import type {
 export async function createSession(
   sessionId: string,
   hasMeetingAudio: boolean,
+  title: string,
 ): Promise<void> {
   await invoke("cmd_create_session", {
-    input: { session_id: sessionId, has_meeting_audio: hasMeetingAudio },
+    input: { session_id: sessionId, has_meeting_audio: hasMeetingAudio, title },
   });
 }
 
@@ -289,12 +289,6 @@ export async function renameSession(
   await invoke("cmd_rename_session", {
     input: { session_id: sessionId, title },
   });
-}
-
-export async function getMeeting(
-  sessionId: string,
-): Promise<MeetingRecord | null> {
-  return invoke<MeetingRecord | null>("cmd_get_meeting", { sessionId });
 }
 
 export async function searchTranscript(query: string): Promise<SearchResult[]> {

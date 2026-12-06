@@ -6,6 +6,9 @@ use crate::storage::{self, Database, SessionRow};
 pub struct CreateSessionInput {
     pub session_id: String,
     pub has_meeting_audio: bool,
+    /// Meeting name entered when starting; blank means unnamed.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[tauri::command]
@@ -22,6 +25,7 @@ pub fn cmd_create_session(
         duration_sec: None,
         chunk_count: None,
         live_segment_count: None,
+        title: input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
     };
     storage::insert_session(&db, &row).map_err(|e| e.to_string())
 }

@@ -97,11 +97,10 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
     }
 
     try {
-      const [segs, ns, js, meeting] = await Promise.all([
+      const [segs, ns, js] = await Promise.all([
         ipc.getTranscriptSegments(session.session_id),
         ipc.listNotes(session.session_id),
         ipc.listJobsForSession(session.session_id),
-        ipc.getMeeting(session.session_id),
       ]);
       setSegments(
         segs
@@ -110,7 +109,7 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
       );
       setNotes(ns);
       setJobs(js);
-      setTitle(meeting?.title ?? "");
+      setTitle(session.title ?? "");
     } finally {
       setLoading(false);
     }
@@ -189,7 +188,13 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
     if (!selected || !title.trim()) return;
     setRenaming(true);
     try {
-      await ipc.renameSession(selected.session_id, title.trim());
+      const newTitle = title.trim();
+      await ipc.renameSession(selected.session_id, newTitle);
+      const rename = (s: SessionRecord) =>
+        s.session_id === selected.session_id ? { ...s, title: newTitle } : s;
+      setSessions((prev) => prev.map(rename));
+      setSelected((prev) => prev && rename(prev));
+      setTitle(newTitle);
       showToast("Renamed");
     } finally {
       setRenaming(false);
@@ -267,7 +272,9 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
             className={`history-item ${selected?.session_id === s.session_id ? "selected" : ""}`}
             onClick={() => void openSession(s)}
           >
-            <div className="history-item-title">{s.session_id.slice(0, 8)}</div>
+            <div className={`history-item-title ${s.title ? "" : "untitled"}`}>
+              {s.title || "Untitled meeting"}
+            </div>
             <div className="history-item-date">
               {new Date(s.started_at).toLocaleString()}
             </div>

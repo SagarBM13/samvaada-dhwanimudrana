@@ -9,7 +9,7 @@ use meeting_recorder_lib::storage::{
     Database,
     // Sessions
     insert_session, update_session_status, get_session, find_interrupted_session,
-    delete_session, SessionRow,
+    delete_session, list_sessions, SessionRow,
     // Transcript
     save_transcript_segment, get_transcript_segments, TranscriptSegmentRow,
     // Audio segments
@@ -20,7 +20,7 @@ use meeting_recorder_lib::storage::{
     // Notes
     insert_note, update_note_status, list_notes, get_pending_note,
     // Meeting metadata
-    upsert_meeting_title, get_meeting,
+    upsert_meeting_title,
     // FTS5 search
     search_transcript,
     // Speaker names (v3)
@@ -45,6 +45,7 @@ fn make_session(id: &str) -> SessionRow {
         duration_sec:      None,
         chunk_count:       None,
         live_segment_count: None,
+        title: None,
     }
 }
 
@@ -328,13 +329,29 @@ fn meeting_rename_and_get() {
     insert_session(&db, &make_session("sess-rename")).unwrap();
 
     upsert_meeting_title(&db, "sess-rename", "Q4 Planning").unwrap();
-    let m = get_meeting(&db, "sess-rename").unwrap().unwrap();
+    let m = get_session(&db, "sess-rename").unwrap().unwrap();
     assert_eq!(m.title.as_deref(), Some("Q4 Planning"));
 
     // Upsert again should update
     upsert_meeting_title(&db, "sess-rename", "Q4 Planning — Updated").unwrap();
-    let m2 = get_meeting(&db, "sess-rename").unwrap().unwrap();
+    let m2 = get_session(&db, "sess-rename").unwrap().unwrap();
     assert_eq!(m2.title.as_deref(), Some("Q4 Planning — Updated"));
+
+    // The session list carries the name, so renames show up in History.
+    let listed = list_sessions(&db).unwrap();
+    assert_eq!(listed[0].title.as_deref(), Some("Q4 Planning — Updated"));
+}
+
+#[test]
+fn session_created_with_a_name_lists_it() {
+    let (db, _dir) = temp_db();
+    let mut named = make_session("sess-named");
+    named.title = Some("Design review".to_string());
+    insert_session(&db, &named).unwrap();
+    insert_session(&db, &make_session("sess-unnamed")).unwrap();
+
+    assert_eq!(get_session(&db, "sess-named").unwrap().unwrap().title.as_deref(), Some("Design review"));
+    assert_eq!(get_session(&db, "sess-unnamed").unwrap().unwrap().title, None);
 }
 
 // ── FTS5 search ───────────────────────────────────────────────────────────────

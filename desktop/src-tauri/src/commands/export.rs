@@ -2,7 +2,7 @@ use tauri::State;
 use crate::speakers::display_label;
 use crate::storage::{
     Database, get_transcript_segments, load_audio_chunks,
-    get_meeting, list_notes, get_session,
+    list_notes, get_session,
 };
 
 #[tauri::command]
@@ -62,8 +62,7 @@ pub async fn cmd_export_markdown(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("session not found: {session_id}"))?;
 
-    let meeting = get_meeting(&db, &session_id).map_err(|e| e.to_string())?;
-    let title   = meeting.and_then(|m| m.title).unwrap_or_else(|| "Meeting".to_string());
+    let title = session.title.clone().unwrap_or_else(|| "Meeting".to_string());
 
     let started = chrono_format(session.started_at / 1000);
     let duration = session.duration_sec.map(|d| {

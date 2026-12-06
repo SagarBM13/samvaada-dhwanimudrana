@@ -70,11 +70,11 @@ export function useRecordingSession() {
     };
   }, [status]);
 
-  const startNew = useCallback(async () => {
+  const startNew = useCallback(async (title: string) => {
     setErrors([]);
     setChunkCount(0);
     setElapsed(0);
-    await managerRef.current.startNew(false);
+    await managerRef.current.startNew(false, title);
   }, []);
 
   const continueExisting = useCallback(async () => {

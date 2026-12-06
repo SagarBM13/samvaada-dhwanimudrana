@@ -59,7 +59,8 @@ export class SessionManager {
 
   // ── Session lifecycle ──────────────────────────────────────────────────
 
-  async startNew(hasMeetingAudio: boolean): Promise<void> {
+  /** Starts a new session; a blank `title` leaves the meeting unnamed. */
+  async startNew(hasMeetingAudio: boolean, title: string): Promise<void> {
     if (this._status === "RECORDING") return; // guard against duplicate starts
     this._sessionId = uuidv4();
     this._micSeqNum = -1;
@@ -67,7 +68,7 @@ export class SessionManager {
     this._hasSystemAudio = hasMeetingAudio;
 
     this.setStatus("INITIALIZING");
-    await ipc.createSession(this._sessionId, hasMeetingAudio);
+    await ipc.createSession(this._sessionId, hasMeetingAudio, title);
 
     const result = await ipc.startCapture(this._sessionId);
     if (!result.mic_started) {

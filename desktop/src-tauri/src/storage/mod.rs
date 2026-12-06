@@ -245,17 +245,25 @@ pub struct SessionRow {
     pub duration_sec: Option<f64>,
     pub chunk_count: Option<i64>,
     pub live_segment_count: Option<i64>,
+    /// Meeting name from the `meetings` table; None when never named.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
+/// Inserts the session and, when given, its meeting name in one transaction.
 pub fn insert_session(db: &Database, s: &SessionRow) -> SqlResult<()> {
     let conn = db.lock().unwrap();
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO sessions
             (session_id, status, started_at, has_meeting_audio)
          VALUES (?1, ?2, ?3, ?4)",
         params![s.session_id, s.status, s.started_at, s.has_meeting_audio as i32],
     )?;
-    Ok(())
+    if let Some(title) = &s.title {
+        write_meeting_title(&tx, &s.session_id, title)?;
+    }
+    tx.commit()
 }
 
 pub fn update_session_status(db: &Database, session_id: &str, status: &str) -> SqlResult<()> {
@@ -292,9 +300,9 @@ pub fn update_session_stats(
 pub fn get_session(db: &Database, session_id: &str) -> SqlResult<Option<SessionRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
-                duration_sec, chunk_count, live_segment_count
-         FROM sessions WHERE session_id = ?1"
+        "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+         FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id WHERE s.session_id = ?1"
     )?;
     let mut rows = stmt.query_map(params![session_id], map_session_row)?;
     rows.next().transpose()
@@ -303,9 +311,9 @@ pub fn get_session(db: &Database, session_id: &str) -> SqlResult<Option<SessionR
 pub fn list_sessions(db: &Database) -> SqlResult<Vec<SessionRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
-                duration_sec, chunk_count, live_segment_count
-         FROM sessions ORDER BY started_at DESC"
+        "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+         FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id ORDER BY s.started_at DESC"
     )?;
     let rows = stmt.query_map([], map_session_row)?;
     rows.collect()
@@ -314,11 +322,11 @@ pub fn list_sessions(db: &Database) -> SqlResult<Vec<SessionRow>> {
 pub fn find_interrupted_session(db: &Database) -> SqlResult<Option<SessionRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT session_id, status, started_at, ended_at, has_meeting_audio,
-                duration_sec, chunk_count, live_segment_count
-         FROM sessions
-         WHERE status IN ('recording','paused','interrupted','recovering','finalizing')
-         ORDER BY started_at DESC
+        "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+         FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id
+         WHERE s.status IN ('recording','paused','interrupted','recovering','finalizing')
+         ORDER BY s.started_at DESC
          LIMIT 1"
     )?;
     let mut rows = stmt.query_map([], map_session_row)?;
@@ -341,6 +349,7 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> SqlResult<SessionRow> {
         duration_sec: row.get(5)?,
         chunk_count: row.get(6)?,
         live_segment_count: row.get(7)?,
+        title: row.get(8)?,
     })
 }
 
@@ -726,31 +735,20 @@ pub fn list_jobs(db: &Database, session_id: &str) -> SqlResult<Vec<JobRow>> {
 
 // ── Meeting metadata operations ───────────────────────────────────────────────
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MeetingRow {
-    pub session_id: String,
-    pub title: Option<String>,
-}
+// The meeting name is read back through `SessionRow::title`.
 
 pub fn upsert_meeting_title(db: &Database, session_id: &str, title: &str) -> SqlResult<()> {
     let conn = db.lock().unwrap();
+    write_meeting_title(&conn, session_id, title)
+}
+
+fn write_meeting_title(conn: &rusqlite::Connection, session_id: &str, title: &str) -> SqlResult<()> {
     conn.execute(
         "INSERT INTO meetings (session_id, title) VALUES (?1, ?2)
          ON CONFLICT(session_id) DO UPDATE SET title = excluded.title",
         params![session_id, title],
     )?;
     Ok(())
-}
-
-pub fn get_meeting(db: &Database, session_id: &str) -> SqlResult<Option<MeetingRow>> {
-    let conn = db.lock().unwrap();
-    let mut stmt = conn.prepare(
-        "SELECT session_id, title FROM meetings WHERE session_id = ?1",
-    )?;
-    let mut rows = stmt.query_map(params![session_id], |r| {
-        Ok(MeetingRow { session_id: r.get(0)?, title: r.get(1)? })
-    })?;
-    rows.next().transpose()
 }
 
 // ── FTS5 search ───────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { TranscriptView } from "../../components/TranscriptView";
 import { RecoveryBanner } from "../../components/RecoveryBanner";
 import { STTStatusBar } from "../../components/STTStatusBar";
 import { PermissionBanner } from "../../components/PermissionBanner";
+import { StartMeetingDialog } from "../../components/StartMeetingDialog";
 import {
   checkSystemAudioPermission,
   type PermissionState,
@@ -70,6 +71,14 @@ export function MainScreen({ onStatusChange }: Props) {
     onStatusChange?.(status === "RECORDING");
   }, [status, onStatusChange]);
 
+  // The name prompt is shown before every new recording.
+  const [askingName, setAskingName] = useState(false);
+  const startNamed = (title: string) => {
+    setAskingName(false);
+    resetSegments();
+    void startNew(title);
+  };
+
   const isCompleted = status === "COMPLETED";
   const showTranscript = segments.length > 0;
 
@@ -127,10 +136,7 @@ export function MainScreen({ onStatusChange }: Props) {
             </div>
             <button
               className="btn-primary"
-              onClick={() => {
-                resetSegments();
-                void startNew();
-              }}
+              onClick={() => setAskingName(true)}
             >
               Start New Recording
             </button>
@@ -146,10 +152,7 @@ export function MainScreen({ onStatusChange }: Props) {
         {(!isCompleted || !showTranscript) && (
           <RecordingControls
             status={status}
-            onStart={() => {
-              resetSegments();
-              void startNew();
-            }}
+            onStart={() => setAskingName(true)}
             onPause={() => void pause()}
             onResume={() => void resume()}
             onStop={() =>
@@ -162,6 +165,13 @@ export function MainScreen({ onStatusChange }: Props) {
           />
         )}
       </section>
+
+      {askingName && (
+        <StartMeetingDialog
+          onStart={startNamed}
+          onCancel={() => setAskingName(false)}
+        />
+      )}
 
       <section className="panel-right">
         {isCompleted && showTranscript && (

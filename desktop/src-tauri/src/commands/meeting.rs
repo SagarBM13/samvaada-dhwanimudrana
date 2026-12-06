@@ -1,8 +1,8 @@
 use tauri::{AppHandle, Manager, State};
 use serde::Serialize;
 use crate::storage::{
-    Database, MeetingRow, SearchResultRow, JobRow,
-    upsert_meeting_title, get_meeting, search_transcript, retry_job, list_jobs,
+    Database, SearchResultRow, JobRow,
+    upsert_meeting_title, search_transcript, retry_job, list_jobs,
 };
 
 #[derive(serde::Deserialize)]
@@ -18,14 +18,6 @@ pub fn cmd_rename_session(
 ) -> Result<(), String> {
     upsert_meeting_title(&db, &input.session_id, &input.title)
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn cmd_get_meeting(
-    session_id: String,
-    db: State<'_, Database>,
-) -> Result<Option<MeetingRow>, String> {
-    get_meeting(&db, &session_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

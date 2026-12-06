@@ -20,6 +20,8 @@ export interface SessionRecord {
   duration_sec?: number;
   chunk_count?: number;
   live_segment_count?: number;
+  /** Meeting name; null when the meeting was never named. */
+  title: string | null;
 }
 
 export interface TranscriptSegment {
@@ -67,11 +69,6 @@ export interface TimestampedChunk {
 export interface CaptureStatusResponse {
   mic: string;
   system: string;
-}
-
-export interface MeetingRecord {
-  session_id: string;
-  title: string | null;
 }
 
 export interface NoteRecord {
