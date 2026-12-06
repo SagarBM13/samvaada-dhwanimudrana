@@ -3,6 +3,7 @@ use tauri::State;
 use serde::{Deserialize, Serialize};
 use crate::audio::{AudioCaptureManager, AudioDevice, CaptureStatus, AudioCallback};
 use crate::recorder::RecorderManager;
+use crate::speakers::SpeakerTracker;
 use crate::stt::SttProcessor;
 use crate::storage::{Database, insert_job};
 
@@ -50,6 +51,7 @@ pub fn cmd_start_capture(
     manager: State<'_, AudioCaptureManager>,
     stt: State<'_, Arc<SttProcessor>>,
     recorder: State<'_, Arc<RecorderManager>>,
+    speakers: State<'_, Arc<SpeakerTracker>>,
     db: State<'_, Database>,
     input: StartCaptureInput,
 ) -> StartCaptureResult {
@@ -106,6 +108,17 @@ pub fn cmd_start_capture(
         }
     };
 
+    // Meeting speaker names are only useful when meeting audio is captured.
+    if system_started {
+        let stt_clock = Arc::clone(&stt_arc);
+        let clock_session = input.session_id.clone();
+        speakers.start(
+            input.session_id.clone(),
+            db_arc(&db),
+            Arc::new(move || stt_clock.system_elapsed_sec(&clock_session)),
+        );
+    }
+
     StartCaptureResult {
         mic_started,
         mic_error,
@@ -119,10 +132,12 @@ pub fn cmd_stop_capture(
     manager: State<'_, AudioCaptureManager>,
     stt: State<'_, Arc<SttProcessor>>,
     recorder: State<'_, Arc<RecorderManager>>,
+    speakers: State<'_, Arc<SpeakerTracker>>,
     db: State<'_, Database>,
     // Present only for a final stop; absent for pause (no job enqueued).
     session_id: Option<String>,
 ) -> Result<(), String> {
+    speakers.stop();
     manager.mic.lock().unwrap().stop()?;
     if let Some(adapter) = manager.system.lock().unwrap().as_mut() {
         let _ = adapter.stop();

@@ -16,6 +16,12 @@ import type {
   JobRecord,
   SearchResult,
   StorageStats,
+  PermissionState,
+  SpeakerSettings,
+  SpeakerSnapshot,
+  AiNotesSetup,
+  NotesChoice,
+  NotesProvider,
 } from "../types";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -195,6 +201,11 @@ export async function getCaptureStatus(): Promise<CaptureStatusResponse> {
 
 // ── STT ───────────────────────────────────────────────────────────────────────
 
+/** Whether the Whisper model is already on this computer (and its download size). */
+export async function sttModelStatus(): Promise<{ installed: boolean; size_bytes: number }> {
+  return invoke("cmd_stt_model_status");
+}
+
 /** Download (if needed) and load the Whisper GGML model. Emits stt-model-progress / stt-model-ready events. */
 export async function sttSetup(): Promise<void> {
   await invoke("cmd_stt_setup");
@@ -222,7 +233,8 @@ export async function exportAudio(
 
 // ── Permissions ───────────────────────────────────────────────────────────────
 
-export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
+// Defined once in types; re-exported for existing importers of this module.
+export type { PermissionState };
 
 export interface SystemAudioPermissionStatus {
   state: PermissionState;
@@ -311,7 +323,7 @@ export async function exportMarkdown(sessionId: string): Promise<string> {
 
 export async function generateNotes(
   sessionId: string,
-  provider: "local" | "groq" | "gemini",
+  provider: NotesProvider,
 ): Promise<number> {
   return invoke<number>("cmd_generate_notes", {
     input: { session_id: sessionId, provider },
@@ -328,4 +340,43 @@ export async function setApiKey(provider: string, key: string): Promise<void> {
 
 export async function hasApiKey(provider: string): Promise<boolean> {
   return invoke<boolean>("cmd_has_api_key", { provider });
+}
+
+// ── Speaker names ─────────────────────────────────────────────────────────────
+
+export async function getSpeakerSettings(): Promise<SpeakerSettings> {
+  return invoke<SpeakerSettings>("cmd_get_speaker_settings");
+}
+
+/** Empty or null clears the name. Applies from the next recording start/resume. */
+export async function setSelfName(name: string | null): Promise<void> {
+  await invoke("cmd_set_self_name", { name });
+}
+
+export async function requestAccessibilityPermission(): Promise<PermissionState> {
+  return invoke<PermissionState>("cmd_request_accessibility_permission");
+}
+
+export async function openAccessibilitySettings(): Promise<void> {
+  await invoke("cmd_open_accessibility_settings");
+}
+
+/** Reads meeting windows once and saves every label to a local JSON file. */
+export async function saveSpeakerSnapshot(): Promise<SpeakerSnapshot> {
+  return invoke<SpeakerSnapshot>("cmd_save_speaker_snapshot");
+}
+
+// ── AI notes setup ────────────────────────────────────────────────────────────
+
+export async function getAiNotesSetup(): Promise<AiNotesSetup> {
+  return invoke<AiNotesSetup>("cmd_get_ai_notes_setup");
+}
+
+export async function setAiNotesProvider(provider: NotesChoice): Promise<void> {
+  await invoke("cmd_set_ai_notes_provider", { provider });
+}
+
+/** Starts the background model download; listen for local-ai-* events. */
+export async function downloadLocalAi(): Promise<void> {
+  await invoke("cmd_download_local_ai");
 }

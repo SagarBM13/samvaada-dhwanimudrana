@@ -1,10 +1,7 @@
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
-use crate::stt::{SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
+use crate::stt::{self, SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
 use crate::storage::Database;
-
-const MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
 
 /// Ensure the GGML model is downloaded (if needed) and loaded into the processor.
 /// Emits `stt-model-progress` during download and `stt-model-ready` when done.
@@ -32,13 +29,26 @@ pub async fn cmd_stt_setup(
         .await
         .map_err(|e| e.to_string())?;
 
-    let model_path = models_dir.join("ggml-small-q5_1.bin");
+    let model_path = models_dir.join(stt::MODEL_FILE_NAME);
 
     log::info!("[stt] model path: {}", model_path.display());
 
-    if !model_path.exists() {
+    // A partial file left by an interrupted download (or by older versions,
+    // which downloaded in place) is removed and fetched again.
+    stt::MODEL.remove_if_damaged(&model_path);
+
+    if !stt::MODEL.is_installed(&model_path) {
         log::info!("[stt] model not cached — downloading");
-        download_model(&window, MODEL_URL, &model_path).await?;
+        window.emit("stt-model-progress", SttModelProgressEvent { percent: 0 }).ok();
+        let progress_window = window.clone();
+        stt::MODEL
+            .download(&model_path, |percent| {
+                progress_window
+                    .emit("stt-model-progress", SttModelProgressEvent { percent })
+                    .ok();
+            })
+            .await?;
+        log::info!("[stt] model downloaded and verified");
     } else {
         log::info!("[stt] model already cached — loading");
         // Emit a single progress event so JS knows we're loading from cache.
@@ -75,55 +85,26 @@ pub fn cmd_poll_stt_segments(
         .collect()
 }
 
-async fn download_model(
-    window: &Window,
-    url: &str,
-    dest: &std::path::Path,
-) -> Result<(), String> {
-    use futures_util::StreamExt;
-    use tokio::io::AsyncWriteExt;
+#[derive(Debug, serde::Serialize)]
+pub struct SttModelStatus {
+    /// A complete copy is on this computer; transcription works offline.
+    pub installed: bool,
+    pub size_bytes: u64,
+}
 
-    log::info!("[stt] downloading model from {url}");
-    window.emit("stt-model-progress", SttModelProgressEvent { percent: 0 }).ok();
-
-    let resp = reqwest::get(url)
-        .await
-        .map_err(|e| format!("Model download failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Model download returned HTTP {}", resp.status()));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    log::info!("[stt] download size: {total_bytes} bytes");
-
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u8 = 0;
-
-    let mut file = tokio::fs::File::create(dest)
-        .await
-        .map_err(|e| format!("Cannot create model file: {e}"))?;
-
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Download stream error: {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Write error: {e}"))?;
-        downloaded += chunk.len() as u64;
-
-        if let Some(pct) = (downloaded * 100).checked_div(total_bytes) {
-            let pct = pct as u8;
-            if pct != last_pct {
-                last_pct = pct;
-                window
-                    .emit("stt-model-progress", SttModelProgressEvent { percent: pct })
-                    .ok();
-            }
-        }
-    }
-
-    file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
-    log::info!("[stt] download complete ({downloaded} bytes)");
-    Ok(())
+/// Whether the Whisper model still needs downloading, so first-run setup can
+/// ask the user before starting a download.
+#[tauri::command]
+pub fn cmd_stt_model_status(app: AppHandle) -> Result<SttModelStatus, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models")
+        .join(stt::MODEL_FILE_NAME);
+    stt::MODEL.remove_if_damaged(&path);
+    Ok(SttModelStatus {
+        installed: stt::MODEL.is_installed(&path),
+        size_bytes: stt::MODEL.size_bytes,
+    })
 }

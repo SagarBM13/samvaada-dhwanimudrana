@@ -1,13 +1,14 @@
 //! LLM client — OpenAI-compatible chat completions for AI meeting notes.
 //!
 //! Supports three providers:
-//!   - `local`  → Ollama / llama-server at 127.0.0.1:11434
+//!   - `local`  → the bundled llama-server sidecar (see `local.rs`)
 //!   - `groq`   → Groq cloud (fast inference, requires API key in keyring)
 //!   - `gemini` → Google Gemini (requires API key in keyring)
 //!
 //! All network calls use `reqwest::blocking` so they can be called from
 //! `tokio::task::spawn_blocking` in the job runner.
 
+pub mod local;
 pub mod prompts;
 
 use serde::{Deserialize, Serialize};
@@ -35,17 +36,18 @@ impl LlmProvider {
         }
     }
 
-    fn base_url(&self) -> &'static str {
+    /// Hosted API base URL; `None` for local, whose port is chosen at start.
+    fn hosted_base_url(&self) -> Option<&'static str> {
         match self {
-            Self::Local  => "http://127.0.0.1:11434/v1",
-            Self::Groq   => "https://api.groq.com/openai/v1",
-            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Self::Local  => None,
+            Self::Groq   => Some("https://api.groq.com/openai/v1"),
+            Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
         }
     }
 
     fn default_model(&self) -> &'static str {
         match self {
-            Self::Local  => "llama3.2",
+            Self::Local  => local::MODEL_ID,
             Self::Groq   => "llama-3.1-8b-instant",
             Self::Gemini => "gemini-2.0-flash",
         }
@@ -87,30 +89,36 @@ struct ChatMessage {
 
 pub struct LlmClient {
     provider:  LlmProvider,
+    base_url:  String,
     api_key:   Option<String>,
     http:      reqwest::blocking::Client,
 }
 
 impl LlmClient {
-    pub fn new(provider: LlmProvider, api_key: Option<String>) -> Self {
+    fn new(provider: LlmProvider, base_url: String, api_key: Option<String>) -> Self {
+        // Local models on slower machines can take minutes per request.
+        let timeout_secs = if provider == LlmProvider::Local { 600 } else { 120 };
         let http = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(std::time::Duration::from_secs(timeout_secs))
             .build()
             .expect("reqwest blocking client");
-        Self { provider, api_key, http }
+        Self { provider, base_url, api_key, http }
     }
 
-    /// Build a client for the given provider string, loading the API key from
-    /// keyring when needed. Returns an error when a hosted provider has no key.
-    pub fn from_provider_str(provider_str: &str) -> Result<Self, String> {
-        let provider = LlmProvider::from_str(provider_str)?;
-        let api_key = match &provider {
-            LlmProvider::Local => Some("ollama".to_string()),
-            p => get_api_key(p.as_str()).ok_or_else(|| {
-                format!("No API key for provider '{}'. Use cmd_set_api_key first.", p.as_str())
-            }).map(Some)?,
-        };
-        Ok(Self::new(provider, api_key))
+    /// Client for the bundled local server running at `base_url`.
+    pub fn local(base_url: &str) -> Self {
+        Self::new(LlmProvider::Local, base_url.to_string(), None)
+    }
+
+    /// Client for a hosted provider, loading its API key from the keychain.
+    pub fn hosted(provider: LlmProvider) -> Result<Self, String> {
+        let base_url = provider
+            .hosted_base_url()
+            .ok_or("the local provider is not hosted; use LlmClient::local")?;
+        let api_key = get_api_key(provider.as_str()).ok_or_else(|| {
+            format!("No API key saved for {}. Add one in Settings → AI Notes.", provider.as_str())
+        })?;
+        Ok(Self::new(provider, base_url.to_string(), Some(api_key)))
     }
 
     fn model(&self) -> &str {
@@ -123,7 +131,7 @@ impl LlmClient {
 
     /// Single blocking chat completion. Returns the assistant reply text.
     fn chat_completion(&self, messages: Vec<ChatMessage>) -> Result<String, String> {
-        let url = format!("{}/chat/completions", self.provider.base_url());
+        let url = format!("{}/chat/completions", self.base_url);
         let body = json!({
             "model": self.model(),
             "messages": messages,
@@ -206,7 +214,7 @@ impl LlmClient {
                 "messages": messages,
                 "temperature": 0.3,
             });
-            let url = format!("{}/chat/completions", self.provider.base_url());
+            let url = format!("{}/chat/completions", self.base_url);
             let mut r = self.http.post(&url).header("Content-Type", "application/json");
             if let Some(key) = &self.api_key { r = r.bearer_auth(key); }
             let resp = r.json(&req).send()

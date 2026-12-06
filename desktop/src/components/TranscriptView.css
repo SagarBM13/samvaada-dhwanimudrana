@@ -43,6 +43,12 @@
   color: var(--success);
 }
 
+/* Participant names keep their own capitalisation. */
+.segment-source.named {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .segment-text {
   font-size: 14px;
   line-height: 1.6;

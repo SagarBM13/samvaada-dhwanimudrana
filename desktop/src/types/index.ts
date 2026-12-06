@@ -33,6 +33,8 @@ export interface TranscriptSegment {
   model_id?: string;
   /** 16-bucket normalized energy fingerprint from the audio window. */
   audio_fp?: number[];
+  /** Meeting participant shown as speaking (system audio only); null when unknown. */
+  speaker_name?: string | null;
 }
 
 export interface AudioDevice {
@@ -109,6 +111,38 @@ export interface NotesContent {
   decisions: string[];
   action_items: Array<{ task: string; owner: string }>;
   open_questions: string[];
+}
+
+export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
+
+export interface SpeakerSettings {
+  supported: boolean;
+  accessibility: PermissionState;
+  self_name: string | null;
+}
+
+export interface SpeakerSnapshot {
+  path: string;
+  apps: Array<{ app: string; label_count: number; speakers: string[] }>;
+}
+
+export type NotesProvider = "local" | "groq" | "gemini";
+export type NotesChoice = NotesProvider | "skipped";
+
+export type LocalModelState =
+  | { state: "not_downloaded" }
+  | { state: "downloading"; percent: number }
+  | { state: "ready" }
+  | { state: "failed"; message: string };
+
+export interface AiNotesSetup {
+  /** null until the user has chosen how AI notes are made. */
+  provider: NotesChoice | null;
+  local: {
+    server_bundled: boolean;
+    model: LocalModelState;
+    model_size_bytes: number;
+  };
 }
 
 export interface StartCaptureResult {

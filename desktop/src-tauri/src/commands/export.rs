@@ -1,4 +1,5 @@
 use tauri::State;
+use crate::speakers::display_label;
 use crate::storage::{
     Database, get_transcript_segments, load_audio_chunks,
     get_meeting, list_notes, get_session,
@@ -20,7 +21,8 @@ pub async fn cmd_export_transcript(
                 .map(|s| {
                     let mins = (s.start_time_sec / 60.0) as u32;
                     let secs = (s.start_time_sec % 60.0) as u32;
-                    format!("[{mins:02}:{secs:02}] {}", s.text)
+                    let who = display_label(&s.source, s.speaker_name.as_deref());
+                    format!("[{mins:02}:{secs:02}] {who}: {}", s.text)
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -82,7 +84,8 @@ pub async fn cmd_export_markdown(
         let mins = (seg.start_time_sec / 60.0) as u32;
         let secs = (seg.start_time_sec % 60.0) as u32;
         let src  = if seg.source == "microphone" { "🎤" } else { "🔊" };
-        md.push_str(&format!("[{mins:02}:{secs:02}] {src} {}\n\n", seg.text));
+        let who  = display_label(&seg.source, seg.speaker_name.as_deref());
+        md.push_str(&format!("[{mins:02}:{secs:02}] {src} **{who}:** {}\n\n", seg.text));
     }
 
     // Append the latest complete notes if present.

@@ -5,6 +5,7 @@ use serde::Serialize;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 use crate::stt::buffer::VadBuffer;
 use crate::storage::{Database, TranscriptSegmentRow, save_transcript_segment};
+use crate::speakers;
 
 const SAMPLE_RATE: usize = 16_000;
 /// Queue capacity per inference thread. Large enough to absorb bursts; the
@@ -22,6 +23,8 @@ pub struct TranscriptSegmentEvent {
     pub end_sec: f64,
     /// 16-bucket normalised energy fingerprint for bleed-echo deduplication.
     pub audio_fp: Vec<u8>,
+    /// Meeting participant shown as speaking; `None` for mic lines or unknown.
+    pub speaker_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -156,6 +159,18 @@ impl SttProcessor {
         if let Some(t) = &inner.mic_thread { out.extend(t.drain()); }
         if let Some(t) = &inner.sys_thread { out.extend(t.drain()); }
         out
+    }
+
+    /// Seconds of system audio captured so far in `session_id` — the timeline
+    /// that system-audio segment times and speaker events share. `None` when
+    /// that session is not capturing.
+    pub fn system_elapsed_sec(&self, session_id: &str) -> Option<f64> {
+        let inner = self.0.lock().unwrap();
+        inner
+            .session
+            .as_ref()
+            .filter(|s| s.session_id == session_id)
+            .map(|s| s.sys_elapsed_sec)
     }
 
     pub fn start_session(&self, session_id: String) {
@@ -450,7 +465,11 @@ fn inference_loop(
             text.chars().take(60).collect::<String>()
         );
 
+        let speaker_name =
+            speakers::resolve_speaker_name(&db, &req.session_id, source, req.start_sec, end_sec);
+
         let event = TranscriptSegmentEvent {
+            speaker_name: speaker_name.clone(),
             session_id: req.session_id.clone(),
             source: source.to_string(),
             text: text.clone(),
@@ -470,7 +489,8 @@ fn inference_loop(
             end_time_sec: Some(end_sec),
             text,
             is_final: false, // upgraded to true after the final pass (M3 job)
-            model_id: Some("ggml-small-q5_1".to_string()),
+            model_id: Some(crate::stt::MODEL_ID.to_string()),
+            speaker_name,
         };
         if let Err(e) = save_transcript_segment(&db, &row) {
             log::error!("[stt:{source}] save_transcript_segment failed: {e}");
@@ -540,4 +560,40 @@ fn available_threads() -> i32 {
     std::thread::available_parallelism()
         .map(|n| (n.get() as i32).min(4))
         .unwrap_or(2)
+}
+
+#[cfg(test)]
+mod model_check {
+    use super::*;
+
+    /// Transcribes a real WAV with the installed Whisper model. Run with:
+    /// `WHISPER_MODEL=<model.bin> WHISPER_WAV=<16 kHz mono 16-bit wav>
+    ///  cargo test --lib -- --ignored installed_model_transcribes -- --nocapture`
+    #[test]
+    #[ignore = "needs the downloaded Whisper model and a WAV file"]
+    fn installed_model_transcribes() {
+        let model = std::env::var("WHISPER_MODEL").expect("WHISPER_MODEL");
+        let wav = std::fs::read(std::env::var("WHISPER_WAV").expect("WHISPER_WAV")).unwrap();
+        // Find the "data" chunk; tools may add other chunks before it.
+        let pos = wav.windows(4).position(|w| w == b"data").expect("data chunk") + 8;
+        let samples: Vec<f32> = wav[pos..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
+            .collect();
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("t.db")).unwrap();
+        let stt = SttProcessor::new();
+        stt.load_model(Path::new(&model), db).unwrap();
+        let text: String = stt
+            .transcribe_final(&samples, 0.0)
+            .unwrap()
+            .into_iter()
+            .map(|(t, _, _)| t)
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!("TRANSCRIPT: {text}");
+        let lower = text.to_lowercase();
+        assert!(lower.contains("launch") && lower.contains("march"), "{text}");
+    }
 }

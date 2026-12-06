@@ -7,6 +7,8 @@ mod stt;
 mod recorder;
 mod jobs;
 mod llm;
+mod speakers;
+mod download;
 
 use tauri::Manager;
 
@@ -42,12 +44,27 @@ pub fn run() {
                 );
             }
 
+            // Jobs interrupted by the previous run continue instead of
+            // staying "running" (and their notes "generating") forever.
+            match storage::requeue_interrupted_jobs(&db) {
+                Ok(0) => {}
+                Ok(n) => log::info!("Recovery: requeued {n} interrupted job(s)"),
+                Err(e) => log::error!("Recovery: requeue_interrupted_jobs failed: {e}"),
+            }
+
             let stt_arc = std::sync::Arc::new(stt::SttProcessor::new());
-            jobs::JobRunner::start(db.clone(), std::sync::Arc::clone(&stt_arc));
+            let local_ai = std::sync::Arc::new(llm::local::LocalAi::new(app_data_dir.join("models")));
+            jobs::JobRunner::start(
+                db.clone(),
+                std::sync::Arc::clone(&stt_arc),
+                std::sync::Arc::clone(&local_ai),
+            );
+            app.manage(local_ai);
             app.manage(db);
             app.manage(audio::AudioCaptureManager::new());
             app.manage(stt_arc);
             app.manage(std::sync::Arc::new(recorder::RecorderManager::new()));
+            app.manage(std::sync::Arc::new(speakers::SpeakerTracker::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -81,6 +98,7 @@ pub fn run() {
             commands::permissions::cmd_request_mic_permission,
             commands::permissions::cmd_open_mic_settings,
             commands::stt::cmd_stt_setup,
+            commands::stt::cmd_stt_model_status,
             commands::stt::cmd_poll_stt_segments,
             commands::jobs::cmd_list_jobs,
             commands::notes::cmd_generate_notes,
@@ -94,6 +112,14 @@ pub fn run() {
             commands::meeting::cmd_list_jobs_for_session,
             commands::meeting::cmd_get_storage_stats,
             commands::export::cmd_export_markdown,
+            commands::speakers::cmd_get_speaker_settings,
+            commands::speakers::cmd_set_self_name,
+            commands::speakers::cmd_request_accessibility_permission,
+            commands::speakers::cmd_open_accessibility_settings,
+            commands::speakers::cmd_save_speaker_snapshot,
+            commands::local_ai::cmd_get_ai_notes_setup,
+            commands::local_ai::cmd_set_ai_notes_provider,
+            commands::local_ai::cmd_download_local_ai,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

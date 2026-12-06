@@ -198,6 +198,38 @@ fn run_migrations(conn: &Connection) -> SqlResult<()> {
         ")?;
     }
 
+    if version < 3 {
+        conn.execute_batch("
+            -- Name of the meeting participant who said a system-audio line,
+            -- read from the meeting app's window. NULL = unknown (shown as MTG).
+            ALTER TABLE transcript_segments ADD COLUMN speaker_name TEXT;
+
+            -- Active-speaker change points observed in the meeting app's UI.
+            -- `t_sec` is on the same session timeline as transcript segments
+            -- (system-audio seconds since session start). `name` NULL means
+            -- nobody was shown as speaking from this point on.
+            CREATE TABLE IF NOT EXISTS speaker_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                t_sec REAL NOT NULL,
+                name TEXT,
+                app TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_speaker_events_session
+                ON speaker_events(session_id, t_sec);
+
+            -- Small key/value store for user preferences owned by the backend.
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            DELETE FROM schema_version;
+            INSERT INTO schema_version (version) VALUES (3);
+        ")?;
+    }
+
     Ok(())
 }
 
@@ -429,6 +461,9 @@ pub struct TranscriptSegmentRow {
     pub text: String,
     pub is_final: bool,
     pub model_id: Option<String>,
+    /// Participant name for system-audio lines; `None` when unknown.
+    #[serde(default)]
+    pub speaker_name: Option<String>,
 }
 
 pub fn save_transcript_segment(db: &Database, seg: &TranscriptSegmentRow) -> SqlResult<()> {
@@ -436,12 +471,12 @@ pub fn save_transcript_segment(db: &Database, seg: &TranscriptSegmentRow) -> Sql
     conn.execute(
         "INSERT OR REPLACE INTO transcript_segments
             (segment_id, session_id, source, start_time_sec, end_time_sec,
-             text, is_final, model_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             text, is_final, model_id, speaker_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             seg.segment_id, seg.session_id, seg.source,
             seg.start_time_sec, seg.end_time_sec,
-            seg.text, seg.is_final as i32, seg.model_id
+            seg.text, seg.is_final as i32, seg.model_id, seg.speaker_name
         ],
     )?;
     Ok(())
@@ -454,12 +489,12 @@ pub fn save_transcript_segments(db: &Database, segs: &[TranscriptSegmentRow]) ->
         tx.execute(
             "INSERT OR REPLACE INTO transcript_segments
                 (segment_id, session_id, source, start_time_sec, end_time_sec,
-                 text, is_final, model_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 text, is_final, model_id, speaker_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 seg.segment_id, seg.session_id, seg.source,
                 seg.start_time_sec, seg.end_time_sec,
-                seg.text, seg.is_final as i32, seg.model_id
+                seg.text, seg.is_final as i32, seg.model_id, seg.speaker_name
             ],
         )?;
     }
@@ -474,7 +509,7 @@ pub fn get_transcript_segments(
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
         "SELECT segment_id, session_id, source, start_time_sec, end_time_sec,
-                text, is_final, model_id
+                text, is_final, model_id, speaker_name
          FROM transcript_segments
          WHERE session_id = ?1
          ORDER BY start_time_sec ASC"
@@ -489,6 +524,7 @@ pub fn get_transcript_segments(
             text: row.get(5)?,
             is_final: row.get::<_, i32>(6)? != 0,
             model_id: row.get(7)?,
+            speaker_name: row.get(8)?,
         })
     })?;
     rows.collect()
@@ -601,6 +637,23 @@ pub fn insert_job(db: &Database, session_id: &str, job_type: &str) -> SqlResult<
 
 /// Atomically claim the oldest queued job: sets state → 'running', increments
 /// attempts, and returns the row. Returns None when the queue is empty.
+/// Returns jobs left `running` by a previous app process (quit, crash or
+/// restart mid-job) to the queue, and their notes to `pending`, so the job
+/// runner picks them up again. Call once at startup, before the runner starts;
+/// only one app process uses the database. Attempts are kept, so the runner's
+/// attempt limit still stops a job that keeps failing. Returns jobs requeued.
+pub fn requeue_interrupted_jobs(db: &Database) -> SqlResult<usize> {
+    let conn = db.lock().unwrap();
+    let tx = conn.unchecked_transaction()?;
+    let jobs = tx.execute(
+        "UPDATE jobs SET state = 'queued', updated_at = unixepoch() WHERE state = 'running'",
+        [],
+    )?;
+    tx.execute("UPDATE notes SET status = 'pending' WHERE status = 'generating'", [])?;
+    tx.commit()?;
+    Ok(jobs)
+}
+
 pub fn claim_next_job(db: &Database) -> SqlResult<Option<JobRow>> {
     let conn = db.lock().unwrap();
     let row: Option<JobRow> = {
@@ -824,6 +877,93 @@ fn map_note_row(r: &rusqlite::Row<'_>) -> SqlResult<NoteRow> {
         error_detail: r.get(6)?,
         created_at:   r.get(7)?,
     })
+}
+
+// ── Speaker events (schema v3) ────────────────────────────────────────────────
+
+/// One active-speaker change point: from `t_sec` on, `name` was shown as
+/// speaking (or nobody, when `name` is `None`).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct SpeakerEventRow {
+    pub t_sec: f64,
+    pub name: Option<String>,
+}
+
+pub fn insert_speaker_event(
+    db: &Database,
+    session_id: &str,
+    t_sec: f64,
+    name: Option<&str>,
+    app: Option<&str>,
+) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "INSERT INTO speaker_events (session_id, t_sec, name, app) VALUES (?1, ?2, ?3, ?4)",
+        params![session_id, t_sec, name, app],
+    )?;
+    Ok(())
+}
+
+/// Change points needed to attribute `[start_sec, end_sec]`: the last event at
+/// or before `start_sec` (the state in force when the line began) plus every
+/// event inside the range, in time order.
+pub fn speaker_events_for_range(
+    db: &Database,
+    session_id: &str,
+    start_sec: f64,
+    end_sec: f64,
+) -> SqlResult<Vec<SpeakerEventRow>> {
+    let conn = db.lock().unwrap();
+    let mut out: Vec<SpeakerEventRow> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT t_sec, name FROM speaker_events
+             WHERE session_id = ?1 AND t_sec <= ?2
+             ORDER BY t_sec DESC, id DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![session_id, start_sec])?;
+        if let Some(row) = rows.next()? {
+            out.push(SpeakerEventRow { t_sec: row.get(0)?, name: row.get(1)? });
+        }
+    }
+    let mut stmt = conn.prepare(
+        "SELECT t_sec, name FROM speaker_events
+         WHERE session_id = ?1 AND t_sec > ?2 AND t_sec < ?3
+         ORDER BY t_sec ASC, id ASC",
+    )?;
+    let rows = stmt.query_map(params![session_id, start_sec, end_sec], |row| {
+        Ok(SpeakerEventRow { t_sec: row.get(0)?, name: row.get(1)? })
+    })?;
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+// ── App settings (schema v3) ──────────────────────────────────────────────────
+
+pub fn get_setting(db: &Database, key: &str) -> SqlResult<Option<String>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare("SELECT value FROM app_settings WHERE key = ?1")?;
+    let mut rows = stmt.query(params![key])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
+/// Stores `value`, or removes the key when `value` is `None`.
+pub fn set_setting(db: &Database, key: &str, value: Option<&str>) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    match value {
+        Some(v) => conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, v],
+        )?,
+        None => conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?,
+    };
+    Ok(())
 }
 
 fn chrono_now_secs() -> i64 {

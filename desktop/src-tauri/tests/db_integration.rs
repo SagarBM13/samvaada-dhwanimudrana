@@ -16,12 +16,16 @@ use meeting_recorder_lib::storage::{
     insert_audio_segment, update_audio_segment_complete, list_audio_segments, AudioSegmentRow,
     // Jobs
     insert_job, claim_next_job, complete_job, fail_job, list_jobs, retry_job,
+    requeue_interrupted_jobs,
     // Notes
     insert_note, update_note_status, list_notes, get_pending_note,
     // Meeting metadata
     upsert_meeting_title, get_meeting,
     // FTS5 search
     search_transcript,
+    // Speaker names (v3)
+    insert_speaker_event, speaker_events_for_range, SpeakerEventRow,
+    get_setting, set_setting,
 };
 
 fn temp_db() -> (Database, PathBuf) {
@@ -47,7 +51,7 @@ fn make_session(id: &str) -> SessionRow {
 // ── Schema migration ──────────────────────────────────────────────────────────
 
 #[test]
-fn schema_migrates_to_v2() {
+fn schema_migrates_to_v3() {
     let (db, _dir) = temp_db();
     // If we can open the DB and query the version table, migrations ran.
     let version: i64 = {
@@ -58,7 +62,7 @@ fn schema_migrates_to_v2() {
             |r| r.get(0),
         ).expect("schema_version query")
     };
-    assert_eq!(version, 2, "schema should be at version 2");
+    assert_eq!(version, 3, "schema should be at version 3");
 }
 
 #[test]
@@ -141,6 +145,7 @@ fn delete_session_cascades() {
         text:          "hello".into(),
         is_final:      true,
         model_id:      None,
+        speaker_name:  None,
     }).unwrap();
 
     delete_session(&db, "sess-del").unwrap();
@@ -166,6 +171,7 @@ fn transcript_segments_ordered_by_time() {
             text:          format!("word {i}"),
             is_final:      true,
             model_id:      None,
+            speaker_name:  None,
         }).unwrap();
     }
 
@@ -196,6 +202,7 @@ fn soak_60min_no_segments_dropped() {
                 text:          format!("segment {i}"),
                 is_final:      true,
                 model_id:      None,
+                speaker_name:  None,
             }).unwrap();
         }
     }
@@ -352,6 +359,7 @@ fn fts5_search_finds_matching_segments() {
             text:          text.to_string(),
             is_final:      true,
             model_id:      None,
+            speaker_name:  None,
         }).unwrap();
     }
 
@@ -386,6 +394,7 @@ fn interrupted_session_survives_simulated_crash() {
                 text:          format!("before crash {i}"),
                 is_final:      false,
                 model_id:      None,
+                speaker_name:  None,
             }).unwrap();
         }
         // db drops here (simulates crash — WAL mode ensures data is durable)
@@ -402,4 +411,97 @@ fn interrupted_session_survives_simulated_crash() {
         let segs = get_transcript_segments(&db, "sess-crash").unwrap();
         assert_eq!(segs.len(), 10, "all pre-crash segments must be intact");
     }
+}
+
+// ── Speaker names (schema v3) ─────────────────────────────────────────────────
+
+fn speaker(t_sec: f64, name: Option<&str>) -> SpeakerEventRow {
+    SpeakerEventRow { t_sec, name: name.map(str::to_string) }
+}
+
+#[test]
+fn speaker_events_for_range_includes_state_at_start() {
+    let (db, _dir) = temp_db();
+    insert_session(&db, &make_session("sess-spk")).unwrap();
+    insert_session(&db, &make_session("sess-other")).unwrap();
+    insert_speaker_event(&db, "sess-spk", 1.0, Some("Ana"), Some("zoom")).unwrap();
+    insert_speaker_event(&db, "sess-spk", 5.0, Some("Raj"), Some("zoom")).unwrap();
+    insert_speaker_event(&db, "sess-spk", 8.0, None, None).unwrap();
+    insert_speaker_event(&db, "sess-spk", 12.0, Some("Ana"), Some("zoom")).unwrap();
+    insert_speaker_event(&db, "sess-other", 6.0, Some("Elsewhere"), None).unwrap();
+
+    // Raj was speaking when 6.0 began; the 8.0 silence falls inside the range.
+    assert_eq!(
+        speaker_events_for_range(&db, "sess-spk", 6.0, 10.0).unwrap(),
+        vec![speaker(5.0, Some("Raj")), speaker(8.0, None)],
+    );
+    // Before any event: only events inside the range.
+    assert_eq!(
+        speaker_events_for_range(&db, "sess-spk", 0.0, 2.0).unwrap(),
+        vec![speaker(1.0, Some("Ana"))],
+    );
+    // After the last event: it stays in force.
+    assert_eq!(
+        speaker_events_for_range(&db, "sess-spk", 20.0, 25.0).unwrap(),
+        vec![speaker(12.0, Some("Ana"))],
+    );
+}
+
+#[test]
+fn speaker_name_round_trips_and_events_cascade() {
+    let (db, _dir) = temp_db();
+    insert_session(&db, &make_session("sess-name")).unwrap();
+    insert_speaker_event(&db, "sess-name", 0.0, Some("Ana"), Some("teams")).unwrap();
+    save_transcript_segment(&db, &TranscriptSegmentRow {
+        segment_id:    "seg-name".into(),
+        session_id:    "sess-name".into(),
+        source:        "system_audio".into(),
+        start_time_sec: 0.0,
+        end_time_sec:  Some(2.0),
+        text:          "hello".into(),
+        is_final:      true,
+        model_id:      None,
+        speaker_name:  Some("Ana".into()),
+    }).unwrap();
+    let segs = get_transcript_segments(&db, "sess-name").unwrap();
+    assert_eq!(segs[0].speaker_name.as_deref(), Some("Ana"));
+
+    delete_session(&db, "sess-name").unwrap();
+    assert!(speaker_events_for_range(&db, "sess-name", 0.0, 10.0).unwrap().is_empty());
+}
+
+#[test]
+fn app_settings_set_replace_and_clear() {
+    let (db, _dir) = temp_db();
+    assert_eq!(get_setting(&db, "speaker.self_name").unwrap(), None);
+    set_setting(&db, "speaker.self_name", Some("Sagar M")).unwrap();
+    set_setting(&db, "speaker.self_name", Some("Sagar")).unwrap();
+    assert_eq!(get_setting(&db, "speaker.self_name").unwrap().as_deref(), Some("Sagar"));
+    set_setting(&db, "speaker.self_name", None).unwrap();
+    assert_eq!(get_setting(&db, "speaker.self_name").unwrap(), None);
+}
+
+#[test]
+fn interrupted_running_job_is_requeued_with_its_note() {
+    let (db, _dir) = temp_db();
+    insert_session(&db, &make_session("sess-int")).unwrap();
+    let note_id = insert_note(&db, "sess-int", "local").unwrap();
+    insert_job(&db, "sess-int", "summarize").unwrap();
+    let job = claim_next_job(&db).unwrap().expect("claimed");
+    update_note_status(&db, note_id, "generating", None, None, None).unwrap();
+
+    // App process dies here. Nothing is claimable until recovery runs.
+    assert!(claim_next_job(&db).unwrap().is_none());
+    assert_eq!(requeue_interrupted_jobs(&db).unwrap(), 1);
+
+    let again = claim_next_job(&db).unwrap().expect("requeued job is claimable");
+    assert_eq!(again.id, job.id);
+    // claim_next_job reports attempts made before this claim: the first run counted.
+    assert_eq!(again.attempts, 1, "attempts are kept so the retry limit still applies");
+    let note = get_pending_note(&db, "sess-int").unwrap().expect("note pending again");
+    assert_eq!(note.status, "pending");
+
+    // Completed jobs are untouched.
+    complete_job(&db, again.id).unwrap();
+    assert_eq!(requeue_interrupted_jobs(&db).unwrap(), 0);
 }

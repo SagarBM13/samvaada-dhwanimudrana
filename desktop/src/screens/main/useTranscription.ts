@@ -18,6 +18,7 @@ interface TranscriptSegmentPayload {
   start_sec: number;
   end_sec: number;
   audio_fp: number[];
+  speaker_name: string | null;
 }
 
 /**
@@ -110,6 +111,7 @@ export function useTranscription(sessionId: string | null) {
               text: s.text,
               is_final: true,
               audio_fp: s.audio_fp,
+              speaker_name: s.speaker_name,
             }))
             // Drop segments that are bleed echoes of the opposite source.
             .filter((s) => !isBleedDuplicate(s, prev));

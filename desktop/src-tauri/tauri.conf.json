@@ -22,16 +22,19 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co https://api.groq.com https://generativelanguage.googleapis.com http://127.0.0.1:11434; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; worker-src blob: 'self'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co https://api.groq.com https://generativelanguage.googleapis.com; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; worker-src blob: 'self'"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": ["binaries/llama-server"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
-      "icons/128x128@2x.png"
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
     "macOS": {
       "entitlements": "entitlements.plist",

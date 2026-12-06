@@ -1,12 +1,24 @@
 import { useEffect, useState } from "react";
-import type { AudioDevice, StorageStats } from "../../types";
+import type {
+  AudioDevice,
+  SpeakerSettings,
+  SpeakerSnapshot,
+  StorageStats,
+} from "../../types";
 import * as ipc from "../../storage/ipc";
+import { useAiNotesSetup } from "../../notes/useAiNotesSetup";
+import { AiNotesChooser } from "../../components/AiNotesChooser";
 import "./SettingsScreen.css";
 
 export function SettingsScreen() {
   const [devices, setDevices] = useState<AudioDevice[]>([]);
   const [loadingDevices, setLoading] = useState(false);
   const model = "ggml-small-q5_1";
+  const [whisperInstalled, setWhisperInstalled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    void ipc.sttModelStatus().then((st) => setWhisperInstalled(st.installed));
+  }, []);
 
   const refreshDevices = async () => {
     setLoading(true);
@@ -85,9 +97,21 @@ export function SettingsScreen() {
           <label className="settings-label">Active model</label>
           <code className="settings-code">{model}</code>
         </div>
+        <div className="settings-field">
+          <label className="settings-label">Status</label>
+          {whisperInstalled === null ? null : whisperInstalled ? (
+            <span className="api-key-set-badge">✓ Downloaded — works offline</span>
+          ) : (
+            <span className="settings-desc">
+              Not downloaded yet — it downloads when setup asks.
+            </span>
+          )}
+        </div>
       </section>
 
-      <ApiKeysSection />
+      <SpeakerNamesSection />
+
+      <AiNotesSection />
 
       <StorageSection />
 
@@ -99,124 +123,157 @@ export function SettingsScreen() {
   );
 }
 
-// ── API Keys ──────────────────────────────────────────────────────────────────
+// ── Speaker names ─────────────────────────────────────────────────────────────
 
-function ApiKeysSection() {
-  const [groqKey, setGroqKey] = useState("");
-  const [geminiKey, setGeminiKey] = useState("");
-  const [groqSet, setGroqSet] = useState(false);
-  const [geminiSet, setGeminiSet] = useState(false);
-  const [saving, setSaving] = useState<string | null>(null);
+function SpeakerNamesSection() {
+  const [settings, setSettings] = useState<SpeakerSettings | null>(null);
+  const [selfName, setSelfName] = useState("");
+  const [snapshot, setSnapshot] = useState<SpeakerSnapshot | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    void Promise.all([
-      ipc.hasApiKey("groq").then(setGroqSet),
-      ipc.hasApiKey("gemini").then(setGeminiSet),
-    ]);
-  }, []);
-
-  const save = async (provider: "groq" | "gemini", key: string) => {
-    if (!key.trim()) return;
-    setSaving(provider);
-    try {
-      await ipc.setApiKey(provider, key.trim());
-      if (provider === "groq") {
-        setGroqSet(true);
-        setGroqKey("");
-      } else {
-        setGeminiSet(true);
-        setGeminiKey("");
-      }
-      flash("API key saved to OS keychain");
-    } catch (e) {
-      flash(`Error: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setSaving(null);
-    }
+  const refresh = async () => {
+    const s = await ipc.getSpeakerSettings();
+    setSettings(s);
+    setSelfName(s.self_name ?? "");
   };
+
+  useEffect(() => {
+    void refresh().catch(() => setSettings(null));
+  }, []);
 
   const flash = (m: string) => {
     setMsg(m);
-    setTimeout(() => setMsg(null), 2500);
+    setTimeout(() => setMsg(null), 3000);
   };
+
+  const grant = async () => {
+    const state = await ipc.requestAccessibilityPermission();
+    if (state !== "granted") await ipc.openAccessibilitySettings();
+    await refresh();
+  };
+
+  const saveName = async () => {
+    try {
+      await ipc.setSelfName(selfName.trim() || null);
+      flash("Saved. Used from the next recording.");
+    } catch (e) {
+      flash(`Error: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const takeSnapshot = async () => {
+    try {
+      setSnapshot(await ipc.saveSpeakerSnapshot());
+    } catch (e) {
+      flash(`Error: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  if (!settings) return null;
 
   return (
     <section className="settings-section">
-      <h3 className="settings-section-title">AI Notes — API Keys</h3>
-      <p className="settings-desc">
-        Keys are stored in the OS keychain (never transmitted until you generate
-        notes). Leave blank to keep the existing key.
-      </p>
-      {msg && <div className="settings-msg">{msg}</div>}
+      <h3 className="settings-section-title">Speaker Names</h3>
+      {!settings.supported ? (
+        <p className="settings-desc">
+          Speaker names are available on macOS only. Meeting lines show as MTG.
+        </p>
+      ) : (
+        <>
+          <p className="settings-desc">
+            Shows who is talking in Zoom, Teams and Google Meet by reading the
+            meeting window on this Mac. Nothing leaves your computer. Needs the
+            Accessibility permission.
+          </p>
+          {msg && <div className="settings-msg">{msg}</div>}
 
-      <ApiKeyField
-        label="Groq"
-        hint="groq.com · fast inference · free tier"
-        value={groqKey}
-        isSet={groqSet}
-        isSaving={saving === "groq"}
-        onChange={setGroqKey}
-        onSave={() => void save("groq", groqKey)}
-      />
+          <div className="settings-field">
+            <label className="settings-label">Accessibility</label>
+            {settings.accessibility === "granted" ? (
+              <span className="api-key-set-badge">✓ granted</span>
+            ) : (
+              <>
+                <button className="settings-btn" onClick={() => void grant()}>
+                  Grant Access
+                </button>
+                <button
+                  className="settings-btn"
+                  onClick={() => void refresh()}
+                >
+                  Check again
+                </button>
+              </>
+            )}
+          </div>
 
-      <ApiKeyField
-        label="Google Gemini"
-        hint="aistudio.google.com · Gemini Flash"
-        value={geminiKey}
-        isSet={geminiSet}
-        isSaving={saving === "gemini"}
-        onChange={setGeminiKey}
-        onSave={() => void save("gemini", geminiKey)}
-      />
+          <div className="api-key-field">
+            <div className="api-key-header">
+              <span className="api-key-label">Your name in meetings</span>
+              <span className="api-key-hint">
+                so your own tile is never used for meeting lines
+              </span>
+            </div>
+            <div className="api-key-row">
+              <input
+                className="api-key-input"
+                type="text"
+                placeholder="e.g. Sagar M"
+                value={selfName}
+                onChange={(e) => setSelfName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void saveName()}
+              />
+              <button className="settings-btn" onClick={() => void saveName()}>
+                Save
+              </button>
+            </div>
+          </div>
+
+          {settings.accessibility === "granted" && (
+            <div className="settings-field">
+              <label className="settings-label">Troubleshooting</label>
+              <button
+                className="settings-btn"
+                onClick={() => void takeSnapshot()}
+              >
+                Save meeting window snapshot
+              </button>
+            </div>
+          )}
+          {snapshot && (
+            <div className="settings-desc">
+              {snapshot.apps.length === 0
+                ? "No Zoom, Teams or Meet window found."
+                : snapshot.apps
+                    .map(
+                      (a) =>
+                        `${a.app}: ${a.label_count} labels, speaking: ${
+                          a.speakers.join(", ") || "nobody detected"
+                        }`,
+                    )
+                    .join(" · ")}
+              <br />
+              Saved to <code className="settings-code">{snapshot.path}</code>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }
 
-interface ApiKeyFieldProps {
-  label: string;
-  hint: string;
-  value: string;
-  isSet: boolean;
-  isSaving: boolean;
-  onChange: (v: string) => void;
-  onSave: () => void;
-}
+// ── AI Notes ──────────────────────────────────────────────────────────────────
 
-function ApiKeyField({
-  label,
-  hint,
-  value,
-  isSet,
-  isSaving,
-  onChange,
-  onSave,
-}: ApiKeyFieldProps) {
+function AiNotesSection() {
+  const aiNotes = useAiNotesSetup();
   return (
-    <div className="api-key-field">
-      <div className="api-key-header">
-        <span className="api-key-label">{label}</span>
-        {isSet && <span className="api-key-set-badge">✓ set</span>}
-        <span className="api-key-hint">{hint}</span>
-      </div>
-      <div className="api-key-row">
-        <input
-          className="api-key-input"
-          type="password"
-          placeholder={isSet ? "Replace existing key…" : "Paste API key…"}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && onSave()}
-        />
-        <button
-          className="settings-btn"
-          disabled={!value.trim() || isSaving}
-          onClick={onSave}
-        >
-          {isSaving ? "Saving…" : "Save"}
-        </button>
-      </div>
-    </div>
+    <section className="settings-section">
+      <h3 className="settings-section-title">AI Notes</h3>
+      <p className="settings-desc">
+        Choose how meeting notes are made. The highlighted option is used by
+        default.
+      </p>
+      <AiNotesChooser notes={aiNotes} />
+    </section>
   );
 }
 

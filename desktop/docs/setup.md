@@ -9,6 +9,7 @@
 | Node.js | ≥ 22 | Use `nvm` to match the project `.nvmrc` |
 | npm | ≥ 9 | Bundled with Node |
 | Rust | ≥ 1.77 | Install via rustup |
+| CMake + git | any recent | Builds the bundled local-AI server (llama.cpp) |
 
 ### Install Rust
 
@@ -49,6 +50,9 @@ sudo dnf install webkit2gtk4.1-devel gtk3-devel \
 ```bash
 # From transcript/desktop/
 npm install
+# Once (and after the llama.cpp tag in the script changes): builds the local-AI
+# server into src-tauri/binaries/. Any cargo/tauri build fails without it.
+./scripts/build-llama-server.sh          # Windows: ./scripts/build-llama-server.ps1
 npm run tauri:dev
 ```
 
@@ -90,6 +94,16 @@ use the cached model and work offline.
 
 To pre-download for offline use, you can copy the model files to the
 browser cache directory or configure an alternate model in Settings.
+
+### Local AI notes
+
+The installer bundles llama.cpp's `llama-server` (Tauri `externalBin`). The
+notes model (Llama 3.2 3B Instruct, Q4_K_M, ~2 GB) is **not** bundled: the user
+chooses "On this computer" in first-run setup, Settings → AI Notes, or when
+first generating notes, and the app downloads it to
+`<app data>/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf` and checks its SHA-256.
+Each notes job starts the server on a free 127.0.0.1 port and stops it when the
+job ends. Server output goes to `<app data>/models/llama-server.log`.
 
 ## Troubleshooting
 

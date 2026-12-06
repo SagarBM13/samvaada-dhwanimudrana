@@ -8,3 +8,5 @@ pub mod stt;
 pub mod jobs;
 pub mod notes;
 pub mod meeting;
+pub mod speakers;
+pub mod local_ai;

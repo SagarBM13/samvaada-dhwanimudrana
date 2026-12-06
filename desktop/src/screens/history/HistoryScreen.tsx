@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
+  NotesProvider,
   SessionRecord,
   TranscriptSegment,
   NoteRecord,
@@ -8,6 +9,8 @@ import type {
   SearchResult,
 } from "../../types";
 import * as ipc from "../../storage/ipc";
+import { useAiNotesSetup } from "../../notes/useAiNotesSetup";
+import { AiNotesChooser } from "../../components/AiNotesChooser";
 import "./HistoryScreen.css";
 
 type DetailTab = "transcript" | "notes" | "jobs";
@@ -37,9 +40,16 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
   const [renaming, setRenaming] = useState(false);
 
   // Notes generation
-  const [selectedProvider, setSelectedProvider] = useState<
-    "local" | "groq" | "gemini"
-  >("local");
+  const aiNotes = useAiNotesSetup();
+  const [selectedProvider, setSelectedProvider] = useState<NotesProvider>("local");
+  // Shown instead of an error when the chosen way of making notes isn't set up.
+  const [showNotesChooser, setShowNotesChooser] = useState(false);
+
+  // Default to the user's saved choice once it loads.
+  const savedChoice = aiNotes.setup?.provider;
+  useEffect(() => {
+    if (savedChoice && savedChoice !== "skipped") setSelectedProvider(savedChoice);
+  }, [savedChoice]);
   const [generating, setGenerating] = useState(false);
   const [notesError, setNotesError] = useState<string | null>(null);
   const notesPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -134,6 +144,11 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
 
   const handleGenerateNotes = async () => {
     if (!selected) return;
+    if (!aiNotes.isReady(selectedProvider)) {
+      setShowNotesChooser(true);
+      return;
+    }
+    setShowNotesChooser(false);
     setGenerating(true);
     setNotesError(null);
     try {
@@ -364,6 +379,9 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
                     <span className={`segment-src ${seg.source}`}>
                       {seg.source === "microphone" ? "🎤" : "🔊"}
                     </span>
+                    {seg.speaker_name && (
+                      <span className="segment-speaker">{seg.speaker_name}</span>
+                    )}
                     <span className="segment-text">{seg.text}</span>
                   </div>
                 ))}
@@ -379,6 +397,17 @@ export function HistoryScreen({ active }: HistoryScreenProps) {
                 selectedProvider={selectedProvider}
                 onProviderChange={setSelectedProvider}
                 onGenerate={() => void handleGenerateNotes()}
+                chooser={
+                  showNotesChooser ? (
+                    <div className="notes-chooser">
+                      <p className="notes-hint">
+                        Choose how to make AI notes. When it shows Ready, click
+                        Generate Notes again.
+                      </p>
+                      <AiNotesChooser notes={aiNotes} />
+                    </div>
+                  ) : null
+                }
               />
             )}
 
@@ -431,8 +460,9 @@ interface NotesPanelProps {
   notes: NoteRecord[];
   generating: boolean;
   error: string | null;
-  selectedProvider: "local" | "groq" | "gemini";
-  onProviderChange: (p: "local" | "groq" | "gemini") => void;
+  selectedProvider: NotesProvider;
+  chooser: ReactNode;
+  onProviderChange: (p: NotesProvider) => void;
   onGenerate: () => void;
 }
 
@@ -443,6 +473,7 @@ function NotesPanel({
   selectedProvider,
   onProviderChange,
   onGenerate,
+  chooser,
 }: NotesPanelProps) {
   const complete = notes.find((n) => n.status === "complete");
   const inFlight = notes.find(
@@ -536,10 +567,10 @@ function NotesPanel({
           className="notes-provider-select"
           value={selectedProvider}
           onChange={(e) =>
-            onProviderChange(e.target.value as "local" | "groq" | "gemini")
+            onProviderChange(e.target.value as NotesProvider)
           }
         >
-          <option value="local">Local (Ollama)</option>
+          <option value="local">On this computer</option>
           <option value="groq">Groq</option>
           <option value="gemini">Google Gemini</option>
         </select>
@@ -551,6 +582,7 @@ function NotesPanel({
           stored locally in the OS keychain.
         </p>
       )}
+      {chooser}
       <button
         className="btn-primary"
         onClick={onGenerate}

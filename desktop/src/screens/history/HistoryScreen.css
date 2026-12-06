@@ -219,6 +219,14 @@
 
 .segment-src { font-size: 14px; padding-top: 1px; }
 
+.segment-speaker {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--success);
+  padding-top: 2px;
+  white-space: nowrap;
+}
+
 .segment-text {
   font-size: 13px;
   line-height: 1.6;
@@ -357,7 +365,7 @@
 .btn-primary {
   padding: 8px 18px;
   font-size: 13px;
-  background: var(--accent);
+  background: var(--gradient);
   color: #fff;
   border-radius: 6px;
   font-weight: 600;
@@ -379,4 +387,10 @@
   color: var(--success);
   z-index: 200;
   pointer-events: none;
+}
+
+.notes-chooser {
+  width: 100%;
+  max-width: 520px;
+  margin-bottom: 12px;
 }

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f46e5"/>
+      <stop offset="0.5" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#ec4899"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.15" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="check" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22c55e"/>
+      <stop offset="1" stop-color="#10b981"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1e1b4b" flood-opacity="0.35"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#3b0764" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- macOS icon grid: 824px tile centred on a 1024 canvas -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#shine)"/>
+  </g>
+
+  <!-- Sound-wave bars (reactive) -->
+  <g fill="#ffffff" opacity="0.9">
+    <rect x="196" y="440" width="40" height="120" rx="20"/>
+    <rect x="264" y="380" width="40" height="240" rx="20"/>
+    <rect x="720" y="380" width="40" height="240" rx="20"/>
+    <rect x="788" y="440" width="40" height="120" rx="20"/>
+  </g>
+
+  <!-- Microphone -->
+  <g filter="url(#soft)">
+    <rect x="422" y="240" width="180" height="330" rx="90" fill="#ffffff"/>
+    <path d="M352 470 a160 160 0 0 0 320 0" fill="none" stroke="#ffffff" stroke-width="44" stroke-linecap="round"/>
+    <rect x="490" y="628" width="44" height="96" rx="22" fill="#ffffff"/>
+    <rect x="410" y="706" width="204" height="44" rx="22" fill="#ffffff"/>
+  </g>
+  <!-- Mic grille lines -->
+  <g stroke="#a855f7" stroke-width="16" stroke-linecap="round" opacity="0.55">
+    <line x1="472" y1="330" x2="552" y2="330"/>
+    <line x1="472" y1="385" x2="552" y2="385"/>
+    <line x1="472" y1="440" x2="552" y2="440"/>
+  </g>
+
+  <!-- Notes card with check (productive) -->
+  <g filter="url(#soft)">
+    <rect x="646" y="656" width="224" height="224" rx="52" fill="#ffffff"/>
+    <rect x="684" y="702" width="106" height="18" rx="9" fill="#c4b5fd"/>
+    <rect x="684" y="740" width="146" height="18" rx="9" fill="#ddd6fe"/>
+    <circle cx="792" cy="814" r="50" fill="url(#check)"/>
+    <path d="M768 814 l17 18 l32 -36" fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

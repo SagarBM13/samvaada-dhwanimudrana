@@ -11,15 +11,19 @@
   justify-content: space-between;
   padding: 0 20px;
   height: 48px;
-  background: var(--surface);
+  background: rgba(26, 29, 46, 0.75);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
 .app-nav-brand {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 15px;
-  color: var(--text);
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .app-nav-links {
@@ -41,8 +45,9 @@
 }
 
 .nav-btn.active {
-  background: var(--accent);
+  background: var(--gradient);
   color: #fff;
+  box-shadow: 0 2px 12px rgba(168, 85, 247, 0.35);
 }
 
 .app-content {

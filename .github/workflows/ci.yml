@@ -71,6 +71,24 @@ jobs:
         if: runner.os == 'Windows'
         run: echo "MSVC build tools pre-installed"
 
+      # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
+      - name: Cache llama-server sidecar
+        uses: actions/cache@v4
+        with:
+          path: transcript/desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('transcript/desktop/scripts/build-llama-server.*') }}
+
+      - name: Build llama-server sidecar (macOS)
+        if: runner.os == 'macOS'
+        working-directory: transcript/desktop
+        run: ./scripts/build-llama-server.sh
+
+      - name: Build llama-server sidecar (Windows)
+        if: runner.os == 'Windows'
+        working-directory: transcript/desktop
+        shell: pwsh
+        run: ./scripts/build-llama-server.ps1
+
       - name: Cargo test (unit)
         run: cargo test --lib --all
 
@@ -112,6 +130,24 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci
+
+      # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
+      - name: Cache llama-server sidecar
+        uses: actions/cache@v4
+        with:
+          path: transcript/desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('transcript/desktop/scripts/build-llama-server.*') }}
+
+      - name: Build llama-server sidecar (macOS)
+        if: runner.os == 'macOS'
+        working-directory: transcript/desktop
+        run: ./scripts/build-llama-server.sh
+
+      - name: Build llama-server sidecar (Windows)
+        if: runner.os == 'Windows'
+        working-directory: transcript/desktop
+        shell: pwsh
+        run: ./scripts/build-llama-server.ps1
 
       - name: Tauri build (no bundle — compile check only)
         run: npx tauri build --no-bundle

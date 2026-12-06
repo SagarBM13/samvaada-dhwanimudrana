@@ -1,6 +1,7 @@
+use std::sync::Arc;
 use tauri::State;
 use crate::storage::{Database, NoteRow, insert_note, list_notes, insert_job};
-use crate::llm;
+use crate::llm::{self, local::LocalAi};
 
 #[derive(serde::Deserialize)]
 pub struct GenerateNotesInput {
@@ -14,14 +15,18 @@ pub struct GenerateNotesInput {
 pub fn cmd_generate_notes(
     input: GenerateNotesInput,
     db: State<'_, Database>,
+    local_ai: State<'_, Arc<LocalAi>>,
 ) -> Result<i64, String> {
     // Reject unsupported providers early.
-    llm::LlmProvider::from_str(&input.provider)?;
+    let provider = llm::LlmProvider::from_str(&input.provider)?;
 
-    // Check API key for hosted providers.
-    if input.provider != "local" && !llm::has_api_key(&input.provider) {
+    if provider == llm::LlmProvider::Local {
+        if let Some(reason) = local_ai.unavailable_reason() {
+            return Err(reason);
+        }
+    } else if !llm::has_api_key(&input.provider) {
         return Err(format!(
-            "No API key stored for provider '{}'. Call cmd_set_api_key first.",
+            "No API key saved for {}. Add one in Settings → AI Notes.",
             input.provider
         ));
     }

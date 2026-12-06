@@ -18,10 +18,13 @@ jobs:
         include:
           - os: macos-latest
             args: --target aarch64-apple-darwin   # Apple Silicon
+            triple: aarch64-apple-darwin
           - os: macos-latest
             args: --target x86_64-apple-darwin    # Intel Mac
+            triple: x86_64-apple-darwin
           - os: windows-latest
             args: ''
+            triple: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.os }}
 
@@ -52,6 +55,16 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: transcript/desktop/src-tauri
+
+      # ── Local-AI sidecar (bundled via Tauri externalBin) ──────────────────
+      - name: Build llama-server sidecar (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/build-llama-server.sh ${{ matrix.triple }}
+
+      - name: Build llama-server sidecar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-llama-server.ps1
 
       # ── macOS: import signing certificate + set up notarisation ───────────
       - name: Import Apple certificate

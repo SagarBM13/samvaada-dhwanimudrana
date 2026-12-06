@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { TranscriptSegment } from "../types";
+import { speakerLabel } from "../transcript/speakerLabel";
 import "./TranscriptView.css";
 
 interface Props {
@@ -29,8 +30,10 @@ export function TranscriptView({ segments, isTranscribing }: Props) {
           <span className="segment-time">
             {formatTime(seg.start_time_sec)}
           </span>
-          <span className={`segment-source ${seg.source}`}>
-            {seg.source === "microphone" ? "YOU" : "MTG"}
+          <span
+            className={`segment-source ${seg.source} ${seg.speaker_name ? "named" : ""}`}
+          >
+            {speakerLabel(seg)}
           </span>
           <span className="segment-text">{seg.text}</span>
         </div>
