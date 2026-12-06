@@ -89,13 +89,18 @@ pub fn cmd_poll_stt_segments(
 pub struct SttModelStatus {
     /// A complete copy is on this computer; transcription works offline.
     pub installed: bool,
+    /// Loaded into memory, so recording can transcribe right away.
+    pub loaded: bool,
     pub size_bytes: u64,
 }
 
 /// Whether the Whisper model still needs downloading, so first-run setup can
 /// ask the user before starting a download.
 #[tauri::command]
-pub fn cmd_stt_model_status(app: AppHandle) -> Result<SttModelStatus, String> {
+pub fn cmd_stt_model_status(
+    app: AppHandle,
+    stt: State<'_, Arc<SttProcessor>>,
+) -> Result<SttModelStatus, String> {
     let path = app
         .path()
         .app_data_dir()
@@ -105,6 +110,7 @@ pub fn cmd_stt_model_status(app: AppHandle) -> Result<SttModelStatus, String> {
     stt::MODEL.remove_if_damaged(&path);
     Ok(SttModelStatus {
         installed: stt::MODEL.is_installed(&path),
+        loaded: stt.is_model_loaded(),
         size_bytes: stt::MODEL.size_bytes,
     })
 }

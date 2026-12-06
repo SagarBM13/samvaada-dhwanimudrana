@@ -202,7 +202,11 @@ export async function getCaptureStatus(): Promise<CaptureStatusResponse> {
 // ── STT ───────────────────────────────────────────────────────────────────────
 
 /** Whether the Whisper model is already on this computer (and its download size). */
-export async function sttModelStatus(): Promise<{ installed: boolean; size_bytes: number }> {
+export async function sttModelStatus(): Promise<{
+  installed: boolean;
+  loaded: boolean;
+  size_bytes: number;
+}> {
   return invoke("cmd_stt_model_status");
 }
 
