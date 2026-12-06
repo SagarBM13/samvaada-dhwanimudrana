@@ -72,8 +72,11 @@ jobs:
         run: echo "MSVC build tools pre-installed"
 
       # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
-      - name: Cache llama-server sidecar
-        uses: actions/cache@v4
+      # Restore and save separately so the slow sidecar build is kept even
+      # when a later step fails (actions/cache only saves on success).
+      - name: Restore llama-server sidecar
+        id: sidecar-cache
+        uses: actions/cache/restore@v4
         with:
           path: desktop/src-tauri/binaries
           key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
@@ -88,6 +91,13 @@ jobs:
         working-directory: desktop
         shell: pwsh
         run: ./scripts/build-llama-server.ps1
+
+      - name: Save llama-server sidecar
+        if: steps.sidecar-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
 
       - name: Cargo test (unit)
         run: cargo test --lib --all
@@ -132,8 +142,11 @@ jobs:
         run: npm ci
 
       # The local-AI sidecar must exist before any cargo build (Tauri externalBin).
-      - name: Cache llama-server sidecar
-        uses: actions/cache@v4
+      # Restore and save separately so the slow sidecar build is kept even
+      # when a later step fails (actions/cache only saves on success).
+      - name: Restore llama-server sidecar
+        id: sidecar-cache
+        uses: actions/cache/restore@v4
         with:
           path: desktop/src-tauri/binaries
           key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
@@ -148,6 +161,13 @@ jobs:
         working-directory: desktop
         shell: pwsh
         run: ./scripts/build-llama-server.ps1
+
+      - name: Save llama-server sidecar
+        if: steps.sidecar-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: desktop/src-tauri/binaries
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-llama-server.*') }}
 
       - name: Tauri build (no bundle — compile check only)
         run: npx tauri build --no-bundle

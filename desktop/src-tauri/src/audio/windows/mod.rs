@@ -95,7 +95,7 @@ fn wasapi_capture_loop(
     };
 
     unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).map_err(|e| e.to_string())?;
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|e| e.to_string())?;
 
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -141,12 +141,9 @@ fn wasapi_capture_loop(
             std::thread::sleep(std::time::Duration::from_millis(10));
 
             loop {
-                let mut packet_size = 0u32;
-                if capture_client.GetNextPacketSize(&mut packet_size).is_err() {
-                    break;
-                }
-                if packet_size == 0 {
-                    break;
+                match capture_client.GetNextPacketSize() {
+                    Ok(packet_size) if packet_size > 0 => {}
+                    _ => break,
                 }
 
                 let mut data_ptr: *mut u8 = std::ptr::null_mut();
@@ -197,7 +194,8 @@ unsafe fn is_ieee_float(fmt: *const windows::Win32::Media::Audio::WAVEFORMATEX) 
         // WAVE_FORMAT_EXTENSIBLE
         let ext = &*(fmt as *const WAVEFORMATEXTENSIBLE);
         // IEEE_FLOAT sub-format GUID: {00000003-0000-0010-8000-00AA00389B71}
-        let g = &ext.SubFormat;
+        // Copy out of the packed struct; a reference would be unaligned.
+        let g = ext.SubFormat;
         return g.data1 == 3
             && g.data2 == 0
             && g.data3 == 0x0010
