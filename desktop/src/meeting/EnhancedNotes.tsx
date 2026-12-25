@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactElement } from "react";
 import type { NoteRecord } from "../types";
 import { parseNotes } from "../notes/markdown";
 
@@ -85,8 +85,8 @@ export function EnhancedNotes({ note, userNotes, generating, onRetry }: Props) {
 }
 
 function renderBlocks(blocks: ReturnType<typeof parseNotes>) {
-  const out: JSX.Element[] = [];
-  let list: JSX.Element[] = [];
+  const out: ReactElement[] = [];
+  let list: ReactElement[] = [];
   const flush = () => {
     if (list.length) out.push(<ul key={`ul-${out.length}`}>{list}</ul>);
     list = [];

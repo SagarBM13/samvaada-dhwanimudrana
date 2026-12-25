@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PermissionState, SearchResult, SessionRecord, SystemAudioPermissionStatus } from "../types";
+import type { PermissionState, SearchResult, SessionRecord } from "../types";
 import * as ipc from "../storage/ipc";
+import type { SystemAudioPermissionStatus } from "../storage/ipc";
 import { useRecorder } from "../recorder/RecorderProvider";
 import { RecoveryBanner } from "../components/RecoveryBanner";
 import { PermissionBanner } from "../components/PermissionBanner";
