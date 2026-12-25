@@ -57,15 +57,40 @@ pub struct StorageStats {
 }
 
 #[tauri::command]
-pub fn cmd_get_storage_stats(
+pub fn cmd_get_storage_stats(app: AppHandle) -> Result<StorageStats, String> {
+    storage_stats(&app)
+}
+
+/// Removes model files this version no longer uses, then reports usage.
+#[tauri::command]
+pub fn cmd_clean_storage(app: AppHandle) -> Result<StorageStats, String> {
+    crate::models::remove_unused(&crate::models::models_dir(&app)?);
+    storage_stats(&app)
+}
+
+/// Deletes every downloaded model. They download again, after asking, the
+/// next time they are needed. Refused while recording or downloading.
+#[tauri::command]
+pub fn cmd_delete_downloaded_models(
     app: AppHandle,
-    db: State<'_, Database>,
+    capture: State<'_, crate::audio::AudioCaptureManager>,
+    local_ai: State<'_, std::sync::Arc<crate::llm::local::LocalAi>>,
 ) -> Result<StorageStats, String> {
-    let _ = db; // db.app_data_dir() available but we use AppHandle for consistency
+    if !matches!(capture.mic.lock().unwrap().status(), crate::audio::CaptureStatus::Idle) {
+        return Err("Stop the recording before deleting models.".into());
+    }
+    if matches!(local_ai.status().model, crate::llm::local::ModelState::Downloading { .. }) {
+        return Err("Wait for the AI notes model to finish downloading before deleting models.".into());
+    }
+    crate::models::remove_all(&crate::models::models_dir(&app)?);
+    storage_stats(&app)
+}
+
+fn storage_stats(app: &AppHandle) -> Result<StorageStats, String> {
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
 
     let sessions_bytes = dir_size(&app_data.join("sessions"));
-    let models_bytes   = dir_size(&app_data.join("models"));
+    let models_bytes   = dir_size(&crate::models::models_dir(app)?);
 
     Ok(StorageStats {
         sessions_bytes,
@@ -84,4 +109,13 @@ fn dir_size(path: &std::path::Path) -> u64 {
         if p.is_dir() { dir_size(&p) }
         else { p.metadata().map(|m| m.len()).unwrap_or(0) }
     }).sum()
+}
+
+/// Queues a fresh full-quality transcription of a meeting's saved audio,
+/// replacing its current final transcript when done.
+#[tauri::command]
+pub fn cmd_retranscribe(session_id: String, db: State<'_, Database>) -> Result<(), String> {
+    crate::storage::insert_job(&db, &session_id, "final_transcribe")
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

@@ -203,6 +203,7 @@ export async function getCaptureStatus(): Promise<CaptureStatusResponse> {
 
 /** Whether the Whisper model is already on this computer (and its download size). */
 export async function sttModelStatus(): Promise<{
+  model_id: string;
   installed: boolean;
   loaded: boolean;
   size_bytes: number;
@@ -313,6 +314,16 @@ export async function getStorageStats(): Promise<StorageStats> {
   return invoke<StorageStats>("cmd_get_storage_stats");
 }
 
+/** Removes model files this version no longer uses, then reports usage. */
+export async function cleanStorage(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_clean_storage");
+}
+
+/** Deletes every downloaded model; they download again when next needed. */
+export async function deleteDownloadedModels(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_delete_downloaded_models");
+}
+
 export async function exportMarkdown(sessionId: string): Promise<string> {
   return invoke<string>("cmd_export_markdown", { sessionId });
 }
@@ -377,4 +388,52 @@ export async function setAiNotesProvider(provider: NotesChoice): Promise<void> {
 /** Starts the background model download; listen for local-ai-* events. */
 export async function downloadLocalAi(): Promise<void> {
   await invoke("cmd_download_local_ai");
+}
+
+/** Native confirm dialog (window.confirm is not shown in the app's webview). */
+export async function confirmAction(
+  title: string,
+  message: string,
+  confirmLabel: string,
+): Promise<boolean> {
+  return invoke<boolean>("cmd_confirm", { title, message, confirmLabel });
+}
+
+/** Save-as dialog that writes `contents`; resolves to the path, or null if cancelled. */
+export async function saveTextFile(
+  defaultName: string,
+  extension: string,
+  contents: string,
+): Promise<string | null> {
+  return invoke<string | null>("cmd_save_text_file", { defaultName, extension, contents });
+}
+
+/** The user's own rough notes for a meeting. */
+export async function getUserNotes(sessionId: string): Promise<string> {
+  return invoke<string>("cmd_get_user_notes", { sessionId });
+}
+
+export async function setUserNotes(sessionId: string, notes: string): Promise<void> {
+  await invoke("cmd_set_user_notes", { sessionId, notes });
+}
+
+/** The transcript a meeting is read as (final lines once they exist, else live lines). */
+export async function getMeetingTranscript(sessionId: string): Promise<TranscriptSegment[]> {
+  return invoke<TranscriptSegment[]>("cmd_get_meeting_transcript", { sessionId });
+}
+
+export type TranscriptionLanguage = "en" | "hi" | "kn";
+
+/** Languages meetings are spoken in; each clip is transcribed in the likeliest one. */
+export async function getTranscriptionLanguages(): Promise<TranscriptionLanguage[]> {
+  return invoke<TranscriptionLanguage[]>("cmd_get_transcription_languages");
+}
+
+export async function setTranscriptionLanguages(languages: TranscriptionLanguage[]): Promise<void> {
+  await invoke("cmd_set_transcription_languages", { languages });
+}
+
+/** Re-runs full-quality transcription of a meeting's saved audio. */
+export async function retranscribe(sessionId: string): Promise<void> {
+  await invoke("cmd_retranscribe", { sessionId });
 }

@@ -29,7 +29,7 @@ use meeting_recorder_lib::storage::{
 };
 
 fn temp_db() -> (Database, PathBuf) {
-    let dir = tempdir().expect("tempdir").into_path();
+    let dir = tempdir().expect("tempdir").keep();
     let path = dir.join("test.db");
     let db = Database::open(&path).expect("open db");
     (db, dir)
@@ -46,13 +46,14 @@ fn make_session(id: &str) -> SessionRow {
         chunk_count:       None,
         live_segment_count: None,
         title: None,
+        participants: Vec::new(),
     }
 }
 
 // ── Schema migration ──────────────────────────────────────────────────────────
 
 #[test]
-fn schema_migrates_to_v3() {
+fn schema_migrates_to_latest() {
     let (db, _dir) = temp_db();
     // If we can open the DB and query the version table, migrations ran.
     let version: i64 = {
@@ -63,7 +64,7 @@ fn schema_migrates_to_v3() {
             |r| r.get(0),
         ).expect("schema_version query")
     };
-    assert_eq!(version, 3, "schema should be at version 3");
+    assert_eq!(version, 4, "schema should be at version 4");
 }
 
 #[test]
@@ -308,13 +309,13 @@ fn notes_insert_update_list() {
     assert!(pending.is_some());
     assert_eq!(pending.unwrap().status, "pending");
 
-    let summary = r#"{"summary":"Test meeting","decisions":[],"action_items":[],"open_questions":[]}"#;
+    let summary = "## Summary\n- Test meeting";
     update_note_status(&db, id, "complete", Some(summary), Some("llama3.2"), None).unwrap();
 
     let notes = list_notes(&db, "sess-notes").unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].status, "complete");
-    assert!(notes[0].summary_json.is_some());
+    assert_eq!(notes[0].summary_md.as_deref(), Some(summary));
 
     // Completed note should not appear as pending
     let pending2 = get_pending_note(&db, "sess-notes").unwrap();
@@ -394,7 +395,7 @@ fn fts5_search_finds_matching_segments() {
 
 #[test]
 fn interrupted_session_survives_simulated_crash() {
-    let dir = tempdir().expect("tempdir").into_path();
+    let dir = tempdir().expect("tempdir").keep();
     let path = dir.join("crash.db");
 
     // "Process A" creates a session and writes segments, then "crashes"

@@ -9,6 +9,7 @@ mod jobs;
 mod llm;
 mod speakers;
 mod download;
+mod models;
 
 use tauri::Manager;
 
@@ -53,7 +54,12 @@ pub fn run() {
             }
 
             let stt_arc = std::sync::Arc::new(stt::SttProcessor::new());
-            let local_ai = std::sync::Arc::new(llm::local::LocalAi::new(app_data_dir.join("models")));
+            let models_dir = models::models_dir(app.handle())?;
+            let freed = models::remove_unused(&models_dir);
+            if freed > 0 {
+                log::info!("[models] freed {} MB of unused models", freed / 1_000_000);
+            }
+            let local_ai = std::sync::Arc::new(llm::local::LocalAi::new(models_dir));
             jobs::JobRunner::start(
                 db.clone(),
                 std::sync::Arc::clone(&stt_arc),
@@ -65,6 +71,10 @@ pub fn run() {
             app.manage(stt_arc);
             app.manage(std::sync::Arc::new(recorder::RecorderManager::new()));
             app.manage(std::sync::Arc::new(speakers::SpeakerTracker::new()));
+            let level_meter = std::sync::Arc::new(audio::level::LevelMeter::new());
+            level_meter.spawn_emitter(app.handle().clone());
+            app.manage(level_meter);
+            commands::nub::spawn_hover_watcher(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -83,12 +93,23 @@ pub fn run() {
             commands::transcript::cmd_save_transcript_segment,
             commands::transcript::cmd_save_transcript_segments,
             commands::transcript::cmd_get_transcript_segments,
+            commands::transcript::cmd_get_meeting_transcript,
+            commands::stt::cmd_get_transcription_languages,
+            commands::stt::cmd_set_transcription_languages,
+            commands::meeting::cmd_retranscribe,
+            commands::nub::cmd_set_nub_expanded,
+            commands::meeting::cmd_clean_storage,
+            commands::meeting::cmd_delete_downloaded_models,
             commands::transcript::cmd_clear_transcript_segments,
             commands::audio_chunks::cmd_list_audio_segments,
             commands::capture::cmd_start_capture,
             commands::capture::cmd_stop_capture,
             commands::capture::cmd_list_audio_devices,
             commands::capture::cmd_get_capture_status,
+            commands::nub::cmd_set_nub_visible,
+            commands::nub::cmd_focus_main_window,
+            commands::dialogs::cmd_confirm,
+            commands::dialogs::cmd_save_text_file,
             commands::export::cmd_export_transcript,
             commands::export::cmd_export_audio,
             commands::permissions::cmd_check_system_audio_permission,
@@ -105,6 +126,8 @@ pub fn run() {
             commands::notes::cmd_list_notes,
             commands::notes::cmd_set_api_key,
             commands::notes::cmd_has_api_key,
+            commands::notes::cmd_get_user_notes,
+            commands::notes::cmd_set_user_notes,
             commands::meeting::cmd_rename_session,
             commands::meeting::cmd_search_transcript,
             commands::meeting::cmd_retry_job,

@@ -1,7 +1,7 @@
 .recovery-banner {
-  background: #1a1f2e;
-  border: 1px solid #3b4a6b;
-  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  border-radius: 12px;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -25,16 +25,18 @@
 }
 
 .recovery-btn-continue {
-  background: var(--accent);
-  color: #fff;
+  background: var(--fill-primary);
+  color: var(--neutral-50);
+  border-radius: 9999px;
   padding: 8px 14px;
   font-size: 13px;
   font-weight: 500;
 }
 
 .recovery-btn-discard {
-  background: transparent;
-  border: 1px solid var(--border);
+  background: var(--fill-soft);
+  border: 1px solid transparent;
+  border-radius: 9999px;
   color: var(--text-muted);
   padding: 8px 14px;
   font-size: 13px;

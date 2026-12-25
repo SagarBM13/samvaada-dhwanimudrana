@@ -26,6 +26,14 @@ pub fn cmd_get_transcript_segments(
 }
 
 #[tauri::command]
+pub fn cmd_get_meeting_transcript(
+    db: State<'_, Database>,
+    session_id: String,
+) -> Result<Vec<TranscriptSegmentRow>, String> {
+    storage::get_meeting_transcript(&db, &session_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn cmd_clear_transcript_segments(
     db: State<'_, Database>,
     session_id: String,

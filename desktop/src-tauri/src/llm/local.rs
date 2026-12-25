@@ -25,7 +25,7 @@ use crate::download::ModelFile;
 
 /// Model used for local notes: Llama 3.2 3B Instruct, 4-bit (Q4_K_M).
 pub const MODEL_ID: &str = "llama-3.2-3b-instruct-q4_k_m";
-const MODEL_FILE: &str = "Llama-3.2-3B-Instruct-Q4_K_M.gguf";
+pub const MODEL_FILE: &str = "Llama-3.2-3B-Instruct-Q4_K_M.gguf";
 const MODEL: ModelFile = ModelFile {
     url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
     sha256: "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
@@ -182,7 +182,7 @@ impl LocalAi {
         }
         let bin = self.server_bin.as_ref().ok_or("local AI server missing")?;
         let port = free_loopback_port()?;
-        let log_path = self.models_dir.join("llama-server.log");
+        let log_path = self.models_dir.join(crate::models::SERVER_LOG);
         let log = File::create(&log_path).map_err(|e| format!("Couldn't create {}: {e}", log_path.display()))?;
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
 

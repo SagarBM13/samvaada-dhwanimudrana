@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use serde::Serialize;
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 use crate::stt::buffer::VadBuffer;
-use crate::storage::{Database, TranscriptSegmentRow, save_transcript_segment};
+use crate::storage::{Database, TranscriptSegmentRow, get_setting, save_transcript_segment};
 use crate::speakers;
 
 const SAMPLE_RATE: usize = 16_000;
@@ -300,6 +300,7 @@ impl SttProcessor {
         &self,
         samples: &[f32],
         time_offset_sec: f64,
+        languages: &[String],
     ) -> Result<Vec<(String, f64, f64)>, String> {
         let inner = self.0.lock().unwrap();
         let ctx = inner.ctx.as_ref()
@@ -307,8 +308,8 @@ impl SttProcessor {
 
         let mut state = ctx.create_state().map_err(|e| format!("{e:?}"))?;
 
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 0 });
-        params.set_language(Some("en"));
+        let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
+        params.set_no_context(true);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -335,7 +336,10 @@ impl SttProcessor {
                 continue;
             }
 
-            if let Err(e) = state.full(params.clone(), chunk) {
+            let language = choose_language(&mut state, chunk, languages);
+            let mut params = params.clone();
+            params.set_language(Some(language));
+            if let Err(e) = state.full(params, chunk) {
                 log::warn!("[stt:final] inference error: {e:?}");
                 offset += CHUNK - STRIDE;
                 continue;
@@ -416,14 +420,26 @@ fn inference_loop(
     };
 
     log::info!("[stt:{source}] inference loop ready");
+    let mut sticky = StickyLanguage::default();
 
     while let Ok(req) = rx.recv() {
         if rms(&req.samples) < 0.008 {
             continue;
         }
 
+        let languages = transcription_languages(&db);
+        let language = match sticky.reuse(&req.session_id, req.start_sec, &languages) {
+            Some(code) => code,
+            None => {
+                let code = choose_language(&mut state, &req.samples, &languages).to_string();
+                sticky.remember(&req.session_id, req.start_sec, &code);
+                code
+            }
+        };
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 0 });
-        params.set_language(None);
+        params.set_language(Some(&language));
+        params.set_audio_ctx(live_audio_ctx(req.samples.len()));
+        params.set_no_context(true);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -535,6 +551,106 @@ fn audio_fingerprint(samples: &[f32]) -> Vec<u8> {
     rms_vals.iter().map(|&v| ((v / peak) * 15.0).round() as u8).collect()
 }
 
+/// Setting key for the languages meetings are spoken in (comma-separated codes).
+pub const LANGUAGES_KEY: &str = "transcription_languages";
+pub const DEFAULT_LANGUAGE: &str = "en";
+/// Languages the user can choose from, as Whisper codes.
+pub const SUPPORTED_LANGUAGES: [&str; 3] = ["en", "hi", "kn"];
+
+/// Parses a stored language list, keeping supported codes in order; an unset
+/// or unusable value means every supported language.
+pub fn parse_languages(value: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for code in value.split(',').map(str::trim) {
+        if SUPPORTED_LANGUAGES.contains(&code) && !out.iter().any(|c| c == code) {
+            out.push(code.to_string());
+        }
+    }
+    if out.is_empty() {
+        out = SUPPORTED_LANGUAGES.iter().map(|c| c.to_string()).collect();
+    }
+    out
+}
+
+/// The languages meetings are spoken in, from settings.
+pub fn transcription_languages(db: &Database) -> Vec<String> {
+    parse_languages(&get_setting(db, LANGUAGES_KEY).ok().flatten().unwrap_or_default())
+}
+
+/// Encoder frames per second of audio (1500 frames cover Whisper's 30 s window).
+const AUDIO_CTX_PER_SEC: f64 = 50.0;
+const MAX_AUDIO_CTX: i32 = 1500;
+/// Headroom and floor that keep short clips from being cut off or garbled.
+const AUDIO_CTX_PAD: i32 = 64;
+const MIN_AUDIO_CTX: i32 = 256;
+
+/// Encoder context for a live clip: sized to the clip instead of the full
+/// 30 s window, which makes short clips several times faster to encode.
+fn live_audio_ctx(sample_count: usize) -> i32 {
+    let secs = sample_count as f64 / SAMPLE_RATE as f64;
+    let frames = (secs * AUDIO_CTX_PER_SEC).ceil() as i32 + AUDIO_CTX_PAD;
+    frames.clamp(MIN_AUDIO_CTX, MAX_AUDIO_CTX)
+}
+
+/// Seconds of a meeting after which a stream's language is detected again.
+const LANGUAGE_REFRESH_SEC: f64 = 20.0;
+
+/// The language last detected on one audio stream. Detection costs a full
+/// encoder pass, so it is reused for a while within the same meeting.
+#[derive(Default)]
+struct StickyLanguage {
+    session_id: String,
+    code: String,
+    detected_at_sec: f64,
+}
+
+impl StickyLanguage {
+    fn reuse(&self, session_id: &str, at_sec: f64, allowed: &[String]) -> Option<String> {
+        if allowed.len() == 1 {
+            return allowed.first().cloned();
+        }
+        let fresh = self.session_id == session_id
+            && (at_sec - self.detected_at_sec).abs() < LANGUAGE_REFRESH_SEC
+            && allowed.contains(&self.code);
+        fresh.then(|| self.code.clone())
+    }
+
+    fn remember(&mut self, session_id: &str, at_sec: f64, code: &str) {
+        self.session_id = session_id.to_string();
+        self.code = code.to_string();
+        self.detected_at_sec = at_sec;
+    }
+}
+
+/// The language to decode `samples` as: the only allowed one, or whichever
+/// allowed language Whisper rates most likely for this clip.
+fn choose_language<'a>(state: &mut WhisperState, samples: &[f32], allowed: &'a [String]) -> &'a str {
+    let first = allowed.first().map(String::as_str).unwrap_or(DEFAULT_LANGUAGE);
+    if allowed.len() < 2 {
+        return first;
+    }
+    let threads = available_threads().max(1) as usize;
+    let probs = match state
+        .pcm_to_mel(samples, threads)
+        .and_then(|_| state.lang_detect(0, threads))
+    {
+        Ok((_, probs)) => probs,
+        Err(e) => {
+            log::warn!("[stt] language detection failed: {e:?}");
+            return first;
+        }
+    };
+    allowed
+        .iter()
+        .filter_map(|code| {
+            let id = whisper_rs::get_lang_id(code)? as usize;
+            probs.get(id).map(|p| (code.as_str(), *p))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(code, _)| code)
+        .unwrap_or(first)
+}
+
 fn detect_language(text: &str) -> &'static str {
     let devanagari = text.chars().filter(|c| matches!(c, '\u{0900}'..='\u{097F}')).count();
     let kannada    = text.chars().filter(|c| matches!(c, '\u{0C80}'..='\u{0CFF}')).count();
@@ -586,7 +702,7 @@ mod model_check {
         let stt = SttProcessor::new();
         stt.load_model(Path::new(&model), db).unwrap();
         let text: String = stt
-            .transcribe_final(&samples, 0.0)
+            .transcribe_final(&samples, 0.0, &[DEFAULT_LANGUAGE.to_string()])
             .unwrap()
             .into_iter()
             .map(|(t, _, _)| t)
@@ -595,5 +711,43 @@ mod model_check {
         println!("TRANSCRIPT: {text}");
         let lower = text.to_lowercase();
         assert!(lower.contains("launch") && lower.contains("march"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::{live_audio_ctx, parse_languages, StickyLanguage, SAMPLE_RATE};
+
+    fn langs(codes: &[&str]) -> Vec<String> {
+        codes.iter().map(|c| c.to_string()).collect()
+    }
+
+    #[test]
+    fn sizes_encoder_context_to_the_clip() {
+        let rate = SAMPLE_RATE as usize;
+        assert_eq!(live_audio_ctx(rate), 256);
+        assert_eq!(live_audio_ctx(rate * 8), 464);
+        assert_eq!(live_audio_ctx(rate * 40), 1500);
+    }
+
+    #[test]
+    fn reuses_a_detected_language_briefly_within_one_meeting() {
+        let all = langs(&["en", "hi", "kn"]);
+        let mut sticky = StickyLanguage::default();
+        assert_eq!(sticky.reuse("m1", 0.0, &all), None);
+        sticky.remember("m1", 0.0, "hi");
+        assert_eq!(sticky.reuse("m1", 12.0, &all).as_deref(), Some("hi"));
+        assert_eq!(sticky.reuse("m1", 25.0, &all), None, "re-detects after the refresh window");
+        assert_eq!(sticky.reuse("m2", 5.0, &all), None, "a new meeting detects again");
+        assert_eq!(sticky.reuse("m1", 5.0, &langs(&["en", "kn"])), None, "a language no longer chosen");
+        assert_eq!(sticky.reuse("m3", 0.0, &langs(&["kn"])).as_deref(), Some("kn"), "one choice needs no detection");
+    }
+
+    #[test]
+    fn parses_and_defaults_language_lists() {
+        assert_eq!(parse_languages("hi, kn,hi"), vec!["hi", "kn"]);
+        assert_eq!(parse_languages("en,fr"), vec!["en"]);
+        assert_eq!(parse_languages(""), vec!["en", "hi", "kn"]);
+        assert_eq!(parse_languages("auto"), vec!["en", "hi", "kn"]);
     }
 }

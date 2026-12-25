@@ -4,9 +4,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { v4 as uuidv4 } from "../../utils/uuid";
-import type { TranscriptSegment } from "../../types";
-import { getTranscriptSegments } from "../../storage/ipc";
+import { v4 as uuidv4 } from "../utils/uuid";
+import type { TranscriptSegment } from "../types";
+import { getTranscriptSegments } from "../storage/ipc";
 
 export type SttStatus = "idle" | "loading" | "ready" | "error";
 
@@ -62,7 +62,7 @@ function isBleedDuplicate(
 
 export function useTranscription(sessionId: string | null) {
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
-  // Model is loaded by the time MainScreen renders (SetupGate ensures this).
+  // Model is loaded before the app shell renders (SetupGate ensures this).
   const sttStatus: SttStatus = "ready";
   const downloadProgress: number | null = null;
   const [sttError] = useState<string | null>(null);

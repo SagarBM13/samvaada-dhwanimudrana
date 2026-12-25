@@ -77,7 +77,7 @@ Biggest risks: Windows system-audio quality under WASAPI loopback, local LLM inf
 ## 2. Technology Decisions
 
 ### STT
-Keep `whisper-rs`. Default model `ggml-small-q5_1`; offer `ggml-base-q5_1` for machines with < 8 GB RAM. Add **Silero VAD** ONNX via the `ort` crate behind the existing `VadBuffer` interface as stretch scope; the energy-RMS gate stays as a fallback.
+Keep `whisper-rs` (Metal on macOS). Model `ggml-large-v3-turbo-q5_0` for live and final transcription, chosen for Hindi and Kannada accuracy. Add **Silero VAD** ONNX via the `ort` crate behind the existing `VadBuffer` interface as stretch scope; the energy-RMS gate stays as a fallback.
 
 Replace nearest-neighbour resampling in `microphone.rs` and `windows/mod.rs` with [`rubato`](https://crates.io/crates/rubato) (sinc interpolation) to reduce aliasing artefacts.
 

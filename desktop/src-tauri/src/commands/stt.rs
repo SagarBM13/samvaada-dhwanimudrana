@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State, Window};
+use tauri::{AppHandle, Emitter, State, Window};
 use crate::stt::{self, SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
 use crate::storage::Database;
 
@@ -19,11 +19,7 @@ pub async fn cmd_stt_setup(
 
     let stt_arc = Arc::clone(&*stt);
 
-    let models_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models");
+    let models_dir = crate::models::models_dir(&app)?;
 
     tokio::fs::create_dir_all(&models_dir)
         .await
@@ -87,6 +83,8 @@ pub fn cmd_poll_stt_segments(
 
 #[derive(Debug, serde::Serialize)]
 pub struct SttModelStatus {
+    /// Which Whisper model this version uses.
+    pub model_id: &'static str,
     /// A complete copy is on this computer; transcription works offline.
     pub installed: bool,
     /// Loaded into memory, so recording can transcribe right away.
@@ -101,16 +99,30 @@ pub fn cmd_stt_model_status(
     app: AppHandle,
     stt: State<'_, Arc<SttProcessor>>,
 ) -> Result<SttModelStatus, String> {
-    let path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models")
-        .join(stt::MODEL_FILE_NAME);
+    let path = crate::models::models_dir(&app)?.join(stt::MODEL_FILE_NAME);
     stt::MODEL.remove_if_damaged(&path);
     Ok(SttModelStatus {
+        model_id: stt::MODEL_ID,
         installed: stt::MODEL.is_installed(&path),
         loaded: stt.is_model_loaded(),
         size_bytes: stt::MODEL.size_bytes,
     })
+}
+
+/// The languages meetings are spoken in, e.g. ["en", "hi", "kn"].
+#[tauri::command]
+pub fn cmd_get_transcription_languages(db: State<'_, Database>) -> Vec<String> {
+    stt::processor::transcription_languages(&db)
+}
+
+#[tauri::command]
+pub fn cmd_set_transcription_languages(db: State<'_, Database>, languages: Vec<String>) -> Result<(), String> {
+    if languages.is_empty() {
+        return Err("choose at least one meeting language".into());
+    }
+    if let Some(bad) = languages.iter().find(|l| !stt::processor::SUPPORTED_LANGUAGES.contains(&l.as_str())) {
+        return Err(format!("unsupported transcription language '{bad}'"));
+    }
+    crate::storage::set_setting(&db, stt::processor::LANGUAGES_KEY, Some(&languages.join(",")))
+        .map_err(|e| e.to_string())
 }

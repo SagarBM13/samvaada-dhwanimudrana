@@ -10,15 +10,35 @@ import { useAiNotesSetup } from "../../notes/useAiNotesSetup";
 import { AiNotesChooser } from "../../components/AiNotesChooser";
 import "./SettingsScreen.css";
 
+const LANGUAGE_OPTIONS: [ipc.TranscriptionLanguage, string][] = [
+  ["en", "English"],
+  ["hi", "Hindi"],
+  ["kn", "Kannada"],
+];
+
 export function SettingsScreen() {
   const [devices, setDevices] = useState<AudioDevice[]>([]);
   const [loadingDevices, setLoading] = useState(false);
-  const model = "ggml-small-q5_1";
+  const [model, setModel] = useState("");
   const [whisperInstalled, setWhisperInstalled] = useState<boolean | null>(null);
+  const [languages, setLanguages] = useState<ipc.TranscriptionLanguage[] | null>(null);
 
   useEffect(() => {
-    void ipc.sttModelStatus().then((st) => setWhisperInstalled(st.installed));
+    void ipc.sttModelStatus().then((st) => {
+      setModel(st.model_id);
+      setWhisperInstalled(st.installed);
+    });
+    void ipc.getTranscriptionLanguages().then(setLanguages).catch(() => setLanguages(["en"]));
   }, []);
+
+  const toggleLanguage = (code: ipc.TranscriptionLanguage) => {
+    if (!languages) return;
+    const next = languages.includes(code) ? languages.filter((l) => l !== code) : [...languages, code];
+    if (next.length === 0) return;
+    const prev = languages;
+    setLanguages(next);
+    ipc.setTranscriptionLanguages(next).catch(() => setLanguages(prev));
+  };
 
   const refreshDevices = async () => {
     setLoading(true);
@@ -93,6 +113,26 @@ export function SettingsScreen() {
           Downloaded on first use from HuggingFace. After download, works fully
           offline.
         </p>
+        <div className="settings-field">
+          <span className="settings-label">Languages spoken in your meetings</span>
+          <div className="settings-checks">
+            {LANGUAGE_OPTIONS.map(([code, name]) => (
+              <label key={code} className="settings-check">
+                <input
+                  type="checkbox"
+                  checked={languages?.includes(code) ?? false}
+                  disabled={!languages || (languages.length === 1 && languages[0] === code)}
+                  onChange={() => toggleLanguage(code)}
+                />
+                {name}
+              </label>
+            ))}
+          </div>
+          <span className="settings-desc">
+            Each sentence is written in whichever of these it sounds like. Untick languages you never use for
+            better accuracy.
+          </span>
+        </div>
         <div className="settings-field">
           <label className="settings-label">Active model</label>
           <code className="settings-code">{model}</code>
@@ -281,33 +321,56 @@ function AiNotesSection() {
 
 function StorageSection() {
   const [stats, setStats] = useState<StorageStats | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<"refresh" | "delete" | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
-  const refresh = async () => {
-    setLoading(true);
+  const run = async (kind: "refresh" | "delete", work: () => Promise<StorageStats>) => {
+    setBusy(kind);
+    setMsg(null);
+    const before = stats?.models_bytes ?? null;
     try {
-      setStats(await ipc.getStorageStats());
-    } catch {
-      /* non-fatal */
+      const next = await work();
+      setStats(next);
+      if (before !== null && next.models_bytes < before) {
+        setMsg(`Freed ${fmtBytes(before - next.models_bytes)}.`);
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   };
 
+  const refresh = () => run("refresh", ipc.cleanStorage);
+
+  const deleteModels = async () => {
+    const ok = await ipc
+      .confirmAction(
+        "Delete downloaded models?",
+        "This deletes the speech and AI notes models. They download again, after asking, the next time you record or make notes. Recordings and notes are kept.",
+        "Delete models",
+      )
+      .catch(() => false);
+    if (ok) await run("delete", ipc.deleteDownloadedModels);
+  };
+
   useEffect(() => {
-    void refresh();
+    void ipc.getStorageStats().then(setStats).catch(() => {});
   }, []);
 
   return (
     <section className="settings-section">
       <h3 className="settings-section-title">Storage</h3>
-      <button
-        className="settings-btn"
-        onClick={() => void refresh()}
-        disabled={loading}
-      >
-        {loading ? "Loading…" : "Refresh"}
-      </button>
+      <p className="settings-desc">Refresh also removes model files this version no longer uses.</p>
+      <div className="settings-actions">
+        <button className="settings-btn" onClick={() => void refresh()} disabled={busy !== null}>
+          {busy === "refresh" ? "Refreshing…" : "Refresh"}
+        </button>
+        <button className="settings-btn settings-btn--danger" onClick={() => void deleteModels()} disabled={busy !== null}>
+          {busy === "delete" ? "Deleting…" : "Delete downloaded models"}
+        </button>
+      </div>
+      {msg && <p className="settings-desc">{msg}</p>}
       {stats && (
         <div className="storage-rows">
           <StorageRow label="Recordings" bytes={stats.sessions_bytes} />

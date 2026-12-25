@@ -73,3 +73,18 @@ pub fn cmd_has_api_key(provider: String) -> bool {
     if provider == "local" { return true; }
     llm::has_api_key(&provider)
 }
+
+/// The user's own rough notes for a meeting (the notepad on the note page).
+#[tauri::command]
+pub fn cmd_get_user_notes(db: State<'_, Database>, session_id: String) -> Result<String, String> {
+    crate::storage::get_user_notes(&db, &session_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn cmd_set_user_notes(
+    db: State<'_, Database>,
+    session_id: String,
+    notes: String,
+) -> Result<(), String> {
+    crate::storage::set_user_notes(&db, &session_id, &notes).map_err(|e| e.to_string())
+}

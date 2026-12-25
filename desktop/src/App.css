@@ -5,69 +5,39 @@
   min-height: 0;
 }
 
-.app-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  height: 48px;
-  background: rgba(26, 29, 46, 0.75);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.app-nav-brand {
-  font-weight: 700;
-  font-size: 15px;
-  background: var(--gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.app-nav-links {
-  display: flex;
-  gap: 4px;
-}
-
-.nav-btn {
-  background: transparent;
-  color: var(--text-muted);
-  padding: 6px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.nav-btn:hover {
-  background: var(--border);
-  color: var(--text);
-}
-
-.nav-btn.active {
-  background: var(--gradient);
-  color: #fff;
-  box-shadow: 0 2px 12px rgba(168, 85, 247, 0.35);
+.app--shell {
+  flex-direction: row;
 }
 
 .app-content {
+  position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--surface-base);
 }
 
-.recording-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  background: #ff4d4f;
-  border-radius: 50%;
-  margin-left: 5px;
-  vertical-align: middle;
-  animation: rec-pulse 1.5s ease-in-out infinite;
+.sidebar-open-btn {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 35;
 }
 
-@keyframes rec-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+.app-content:has(.meeting) .sidebar-open-btn {
+  left: 44px;
+}
+
+.app-loading {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: var(--ink-tertiary);
+}
+
+.settings-page {
+  height: 100%;
+  overflow-y: auto;
 }

@@ -1,0 +1,37 @@
+.audio-bars {
+  --bar-color: var(--recording-green);
+  display: inline-flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 13px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.audio-bars[data-silent="true"] {
+  --bar-color: var(--silence-red);
+}
+
+.audio-bars.is-paused {
+  --bar-color: var(--ink-tertiary);
+}
+
+/* Each bar is a 3px capsule that grows from the centre line both ways:
+   --bar-y is the distance from the top of a 10px half-track. */
+.audio-bar {
+  --bar-y: 7px;
+  width: 3px;
+  height: calc((10px - var(--bar-y)) * 2);
+  min-height: 3px;
+  border-radius: 9999px;
+  background: var(--bar-color);
+  transition:
+    height var(--dur-slow) var(--ease-standard),
+    background-color 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-bar {
+    transition: background-color 200ms ease;
+  }
+}

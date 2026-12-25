@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Result as SqlResult, params};
+use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
@@ -230,7 +230,83 @@ fn run_migrations(conn: &Connection) -> SqlResult<()> {
         ")?;
     }
 
+    if version < 4 {
+        migrate_v4_markdown_notes(conn)?;
+    }
+
     Ok(())
+}
+
+/// v4: notes become Markdown (`summary_md`) and sessions gain the user's own
+/// rough notes. Existing JSON notes are converted so there is one format.
+fn migrate_v4_markdown_notes(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch("
+        BEGIN;
+        ALTER TABLE notes ADD COLUMN summary_md TEXT;
+        ALTER TABLE sessions ADD COLUMN user_notes TEXT;
+    ")?;
+    let legacy: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, summary_json FROM notes WHERE summary_json IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<SqlResult<_>>()?
+    };
+    for (id, json) in legacy {
+        if let Some(md) = legacy_notes_markdown(&json) {
+            conn.execute("UPDATE notes SET summary_md = ?1 WHERE id = ?2", params![md, id])?;
+        }
+    }
+    conn.execute_batch("
+        UPDATE notes SET summary_json = NULL WHERE summary_md IS NOT NULL;
+        DELETE FROM schema_version;
+        INSERT INTO schema_version (version) VALUES (4);
+        COMMIT;
+    ")
+}
+
+/// Converts a pre-v4 `{summary, decisions, action_items, open_questions}`
+/// note into the Markdown shape current notes use.
+fn legacy_notes_markdown(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let mut md = String::new();
+    let mut section = |heading: &str, items: Vec<String>| {
+        if items.is_empty() {
+            return;
+        }
+        if !md.is_empty() {
+            md.push('\n');
+        }
+        md.push_str(&format!("### {heading}\n"));
+        for item in items {
+            md.push_str(&format!("- {item}\n"));
+        }
+    };
+    let strings = |key: &str| -> Vec<String> {
+        v[key]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    if let Some(summary) = v["summary"].as_str().filter(|s| !s.trim().is_empty()) {
+        section("Summary", vec![summary.trim().to_string()]);
+    }
+    section("Decisions", strings("decisions"));
+    section("Open questions", strings("open_questions"));
+    let actions = v["action_items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|item| {
+                    let task = item["task"].as_str()?.trim();
+                    let owner = item["owner"].as_str().unwrap_or("unassigned").trim();
+                    Some(format!("{owner}: {task}"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    section("Next steps", actions);
+    (!md.is_empty()).then(|| md.trim_end().to_string())
 }
 
 // ── Session operations ────────────────────────────────────────────────────────
@@ -248,6 +324,9 @@ pub struct SessionRow {
     /// Meeting name from the `meetings` table; None when never named.
     #[serde(default)]
     pub title: Option<String>,
+    /// Distinct named meeting participants heard on system audio.
+    #[serde(default)]
+    pub participants: Vec<String>,
 }
 
 /// Inserts the session and, when given, its meeting name in one transaction.
@@ -299,36 +378,36 @@ pub fn update_session_stats(
 
 pub fn get_session(db: &Database, session_id: &str) -> SqlResult<Option<SessionRow>> {
     let conn = db.lock().unwrap();
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
-                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title, {PARTICIPANTS_SQL}
          FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id WHERE s.session_id = ?1"
-    )?;
+    ))?;
     let mut rows = stmt.query_map(params![session_id], map_session_row)?;
     rows.next().transpose()
 }
 
 pub fn list_sessions(db: &Database) -> SqlResult<Vec<SessionRow>> {
     let conn = db.lock().unwrap();
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
-                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title, {PARTICIPANTS_SQL}
          FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id ORDER BY s.started_at DESC"
-    )?;
+    ))?;
     let rows = stmt.query_map([], map_session_row)?;
     rows.collect()
 }
 
 pub fn find_interrupted_session(db: &Database) -> SqlResult<Option<SessionRow>> {
     let conn = db.lock().unwrap();
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT s.session_id, s.status, s.started_at, s.ended_at, s.has_meeting_audio,
-                s.duration_sec, s.chunk_count, s.live_segment_count, m.title
+                s.duration_sec, s.chunk_count, s.live_segment_count, m.title, {PARTICIPANTS_SQL}
          FROM sessions s LEFT JOIN meetings m ON m.session_id = s.session_id
          WHERE s.status IN ('recording','paused','interrupted','recovering','finalizing')
          ORDER BY s.started_at DESC
          LIMIT 1"
-    )?;
+    ))?;
     let mut rows = stmt.query_map([], map_session_row)?;
     rows.next().transpose()
 }
@@ -350,8 +429,18 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> SqlResult<SessionRow> {
         chunk_count: row.get(6)?,
         live_segment_count: row.get(7)?,
         title: row.get(8)?,
+        participants: row
+            .get::<_, Option<String>>(9)?
+            .map(|joined| joined.split('\u{1f}').map(str::to_string).collect())
+            .unwrap_or_default(),
     })
 }
+
+/// Unit-separator-joined distinct speaker names for session `s`.
+const PARTICIPANTS_SQL: &str = "(SELECT group_concat(name, char(31)) FROM
+    (SELECT DISTINCT t.speaker_name AS name FROM transcript_segments t
+     WHERE t.session_id = s.session_id AND t.source = 'system_audio'
+       AND t.speaker_name IS NOT NULL AND trim(t.speaker_name) <> ''))";
 
 // ── Audio chunk operations ────────────────────────────────────────────────────
 
@@ -491,6 +580,34 @@ pub fn save_transcript_segment(db: &Database, seg: &TranscriptSegmentRow) -> Sql
     Ok(())
 }
 
+/// Swaps a session's final transcript for `segs` in one transaction.
+pub fn replace_final_segments(
+    db: &Database,
+    session_id: &str,
+    segs: &[TranscriptSegmentRow],
+) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM transcript_segments WHERE session_id = ?1 AND is_final = 1",
+        params![session_id],
+    )?;
+    for seg in segs {
+        tx.execute(
+            "INSERT OR REPLACE INTO transcript_segments
+                (segment_id, session_id, source, start_time_sec, end_time_sec,
+                 text, is_final, model_id, speaker_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8)",
+            params![
+                seg.segment_id, seg.session_id, seg.source,
+                seg.start_time_sec, seg.end_time_sec,
+                seg.text, seg.model_id, seg.speaker_name
+            ],
+        )?;
+    }
+    tx.commit()
+}
+
 pub fn save_transcript_segments(db: &Database, segs: &[TranscriptSegmentRow]) -> SqlResult<()> {
     let conn = db.lock().unwrap();
     let tx = conn.unchecked_transaction()?;
@@ -509,6 +626,23 @@ pub fn save_transcript_segments(db: &Database, segs: &[TranscriptSegmentRow]) ->
     }
     tx.commit()?;
     Ok(())
+}
+
+/// The transcript a meeting is read as: the re-transcribed final segments
+/// once any exist, otherwise the live segments captured while recording.
+pub fn get_meeting_transcript(
+    db: &Database,
+    session_id: &str,
+) -> SqlResult<Vec<TranscriptSegmentRow>> {
+    Ok(preferred_segments(get_transcript_segments(db, session_id)?))
+}
+
+fn preferred_segments(segments: Vec<TranscriptSegmentRow>) -> Vec<TranscriptSegmentRow> {
+    if segments.iter().any(|s| s.is_final) {
+        segments.into_iter().filter(|s| s.is_final).collect()
+    } else {
+        segments
+    }
 }
 
 pub fn get_transcript_segments(
@@ -805,7 +939,8 @@ pub fn retry_job(db: &Database, job_id: i64) -> SqlResult<()> {
 pub struct NoteRow {
     pub id: i64,
     pub session_id: String,
-    pub summary_json: Option<String>,
+    /// Markdown notes: `###` headings with bullets.
+    pub summary_md: Option<String>,
     pub provider: String,
     pub model_id: Option<String>,
     pub status: String,
@@ -826,18 +961,18 @@ pub fn update_note_status(
     db: &Database,
     id: i64,
     status: &str,
-    summary_json: Option<&str>,
+    summary_md: Option<&str>,
     model_id: Option<&str>,
     error_detail: Option<&str>,
 ) -> SqlResult<()> {
     let conn = db.lock().unwrap();
     conn.execute(
         "UPDATE notes SET status = ?1,
-                          summary_json = COALESCE(?2, summary_json),
+                          summary_md = COALESCE(?2, summary_md),
                           model_id = COALESCE(?3, model_id),
                           error_detail = ?4
          WHERE id = ?5",
-        params![status, summary_json, model_id, error_detail, id],
+        params![status, summary_md, model_id, error_detail, id],
     )?;
     Ok(())
 }
@@ -845,7 +980,7 @@ pub fn update_note_status(
 pub fn list_notes(db: &Database, session_id: &str) -> SqlResult<Vec<NoteRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, summary_json, provider, model_id, status, error_detail, created_at
+        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at
          FROM notes WHERE session_id = ?1 ORDER BY created_at DESC",
     )?;
     let rows = stmt.query_map(params![session_id], map_note_row)?;
@@ -856,7 +991,7 @@ pub fn list_notes(db: &Database, session_id: &str) -> SqlResult<Vec<NoteRow>> {
 pub fn get_pending_note(db: &Database, session_id: &str) -> SqlResult<Option<NoteRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, summary_json, provider, model_id, status, error_detail, created_at
+        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at
          FROM notes WHERE session_id = ?1 AND status IN ('pending', 'generating')
          ORDER BY created_at ASC LIMIT 1",
     )?;
@@ -868,13 +1003,36 @@ fn map_note_row(r: &rusqlite::Row<'_>) -> SqlResult<NoteRow> {
     Ok(NoteRow {
         id:           r.get(0)?,
         session_id:   r.get(1)?,
-        summary_json: r.get(2)?,
+        summary_md:   r.get(2)?,
         provider:     r.get(3)?,
         model_id:     r.get(4)?,
         status:       r.get(5)?,
         error_detail: r.get(6)?,
         created_at:   r.get(7)?,
     })
+}
+
+// ── User's own notes (schema v4) ──────────────────────────────────────────────
+
+pub fn get_user_notes(db: &Database, session_id: &str) -> SqlResult<String> {
+    let conn = db.lock().unwrap();
+    let notes: Option<Option<String>> = conn
+        .query_row(
+            "SELECT user_notes FROM sessions WHERE session_id = ?1",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(notes.flatten().unwrap_or_default())
+}
+
+pub fn set_user_notes(db: &Database, session_id: &str, notes: &str) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute(
+        "UPDATE sessions SET user_notes = ?1 WHERE session_id = ?2",
+        params![notes, session_id],
+    )?;
+    Ok(())
 }
 
 // ── Speaker events (schema v3) ────────────────────────────────────────────────
@@ -969,4 +1127,86 @@ fn chrono_now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+#[cfg(test)]
+mod v4_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_json_notes_become_markdown_sections() {
+        let json = r#"{"summary":"Agreed launch plan.","decisions":["Ship Friday"],
+            "action_items":[{"task":"Draft email","owner":"Ana"},{"task":"Fix bug"}],
+            "open_questions":[]}"#;
+        assert_eq!(
+            legacy_notes_markdown(json).unwrap(),
+            "### Summary\n- Agreed launch plan.\n\n### Decisions\n- Ship Friday\n\n### Next steps\n- Ana: Draft email\n- unassigned: Fix bug"
+        );
+        assert_eq!(legacy_notes_markdown("not json"), None);
+        assert_eq!(legacy_notes_markdown(r#"{"summary":" "}"#), None);
+    }
+
+    #[test]
+    fn v4_user_notes_and_session_participants() {
+        let dir = std::env::temp_dir().join(format!("mr-v4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            run_migrations(&conn).unwrap();
+            conn.execute_batch(
+                "INSERT INTO sessions (session_id, status, started_at, has_meeting_audio) VALUES ('s', 'completed', 0, 0);",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        {
+            let conn = db.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO transcript_segments (segment_id, session_id, source, start_time_sec, text, is_final, speaker_name) VALUES
+                   ('a', 's', 'system_audio', 0, 'hi', 1, 'Ana'),
+                   ('b', 's', 'system_audio', 1, 'yo', 1, 'Ana'),
+                   ('c', 's', 'microphone', 2, 'me', 1, 'Sam'),
+                   ('d', 's', 'system_audio', 3, 'ok', 1, ' '),
+                   ('e', 's', 'system_audio', 4, 'ok', 1, 'Raj');",
+            )
+            .unwrap();
+        }
+        let mut names = get_session(&db, "s").unwrap().unwrap().participants;
+        names.sort();
+        assert_eq!(names, vec!["Ana", "Raj"]);
+        assert_eq!(list_sessions(&db).unwrap()[0].participants.len(), 2);
+        let ids = |db: &Database| -> Vec<String> {
+            get_meeting_transcript(db, "s").unwrap().into_iter().map(|s| s.segment_id).collect()
+        };
+        {
+            let conn = db.lock().unwrap();
+            conn.execute("UPDATE transcript_segments SET is_final = 0", []).unwrap();
+        }
+        assert_eq!(ids(&db).len(), 5, "live lines when nothing is final");
+        {
+            let conn = db.lock().unwrap();
+            conn.execute("UPDATE transcript_segments SET is_final = 1 WHERE segment_id = 'c'", []).unwrap();
+        }
+        assert_eq!(ids(&db), vec!["c"], "only final lines once any exist");
+        let redo = TranscriptSegmentRow {
+            segment_id: "final_new".into(),
+            session_id: "s".into(),
+            source: "microphone".into(),
+            start_time_sec: 0.0,
+            end_time_sec: Some(1.0),
+            text: "fresh".into(),
+            is_final: true,
+            model_id: None,
+            speaker_name: None,
+        };
+        replace_final_segments(&db, "s", &[redo]).unwrap();
+        assert_eq!(ids(&db), vec!["final_new"], "a redo replaces the old final lines");
+        assert_eq!(get_transcript_segments(&db, "s").unwrap().len(), 5, "live lines are kept");
+        set_user_notes(&db, "s", "- pricing").unwrap();
+        assert_eq!(get_user_notes(&db, "s").unwrap(), "- pricing");
+        assert_eq!(get_user_notes(&db, "missing").unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

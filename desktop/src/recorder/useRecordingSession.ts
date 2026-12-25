@@ -1,11 +1,13 @@
 /**
  * useRecordingSession — React hook that wraps SessionManager and provides
- * the recording state machine to the MainScreen.
+ * the recording state machine to the app-wide recorder.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SessionManager } from "../../session/SessionManager";
-import type { SessionStatus, SessionRecord } from "../../types";
-import * as ipc from "../../storage/ipc";
+import { SessionManager } from "../session/SessionManager";
+import type { SessionStatus, SessionRecord } from "../types";
+import * as ipc from "../storage/ipc";
+
+export type RecorderAction = "start" | "pause" | "resume" | "stop";
 
 interface SessionError {
   source: string;
@@ -25,6 +27,30 @@ export function useRecordingSession() {
     number | null
   >(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [busy, setBusy] = useState<RecorderAction | null>(null);
+  const busyRef = useRef<RecorderAction | null>(null);
+
+  // One control action at a time: repeat clicks are ignored while the
+  // previous one runs, and failures are shown instead of dropped.
+  const run = useCallback(
+    async (action: RecorderAction, work: () => Promise<void>) => {
+      if (busyRef.current) return;
+      busyRef.current = action;
+      setBusy(action);
+      try {
+        await work();
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        setErrors((prev) =>
+          prev.some((p) => p.message === message) ? prev : [...prev, { source: action, message }],
+        );
+      } finally {
+        busyRef.current = null;
+        setBusy(null);
+      }
+    },
+    [],
+  );
 
   // Check for an interrupted session on mount
   useEffect(() => {
@@ -70,20 +96,31 @@ export function useRecordingSession() {
     };
   }, [status]);
 
-  const startNew = useCallback(async (title: string) => {
-    setErrors([]);
-    setChunkCount(0);
-    setElapsed(0);
-    await managerRef.current.startNew(false, title);
-  }, []);
+  /** Starts recording a new meeting; resolves to its session id. */
+  const startNew = useCallback(
+    async (title: string) => {
+      await run("start", async () => {
+        setErrors([]);
+        setChunkCount(0);
+        setElapsed(0);
+        await managerRef.current.startNew(false, title);
+      });
+      return managerRef.current.sessionId;
+    },
+    [run],
+  );
 
   const continueExisting = useCallback(async () => {
-    if (!resumableSession) return;
-    setErrors([]);
-    await managerRef.current.resumeExisting(resumableSession.session_id);
-    setResumableSession(null);
-    setResumableDurationSec(null);
-  }, [resumableSession]);
+    if (!resumableSession) return null;
+    const id = resumableSession.session_id;
+    await run("resume", async () => {
+      setErrors([]);
+      await managerRef.current.resumeExisting(id);
+      setResumableSession(null);
+      setResumableDurationSec(null);
+    });
+    return id;
+  }, [resumableSession, run]);
 
   const discardExisting = useCallback(async () => {
     if (!resumableSession) return;
@@ -92,27 +129,28 @@ export function useRecordingSession() {
     setResumableDurationSec(null);
   }, [resumableSession]);
 
-  const pause = useCallback(async () => {
-    await managerRef.current.pause();
-  }, []);
+  const pause = useCallback(
+    () => run("pause", () => managerRef.current.pause()),
+    [run],
+  );
 
-  const resume = useCallback(async () => {
-    await managerRef.current.resume();
-  }, []);
+  const resume = useCallback(
+    () => run("resume", () => managerRef.current.resume()),
+    [run],
+  );
 
   const stop = useCallback(
     async (stats: {
       durationSec: number;
       chunkCount: number;
       liveSegmentCount: number;
-    }) => {
-      await managerRef.current.stop(stats);
-    },
-    [],
+    }) => run("stop", () => managerRef.current.stop(stats)),
+    [run],
   );
 
   return {
     status,
+    busy,
     hasSystemAudio,
     errors,
     elapsed,

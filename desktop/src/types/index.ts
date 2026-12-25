@@ -22,6 +22,8 @@ export interface SessionRecord {
   live_segment_count?: number;
   /** Meeting name; null when the meeting was never named. */
   title: string | null;
+  /** Distinct named participants heard on meeting audio. */
+  participants: string[];
 }
 
 export interface TranscriptSegment {
@@ -74,7 +76,8 @@ export interface CaptureStatusResponse {
 export interface NoteRecord {
   id: number;
   session_id: string;
-  summary_json: string | null;
+  /** Markdown notes: `###` headings with `- ` bullets. */
+  summary_md: string | null;
   provider: string;
   model_id: string | null;
   status: "pending" | "generating" | "complete" | "failed";
@@ -101,13 +104,6 @@ export interface StorageStats {
   sessions_bytes: number;
   models_bytes: number;
   total_bytes: number;
-}
-
-export interface NotesContent {
-  summary: string;
-  decisions: string[];
-  action_items: Array<{ task: string; owner: string }>;
-  open_questions: string[];
 }
 
 export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";

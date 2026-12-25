@@ -76,7 +76,7 @@ export function StartMeetingDialog({ onStart, onCancel }: Props) {
           onChange={(e) => setTitle(e.target.value)}
         />
         <p className="start-dialog-hint">
-          You can leave it blank and rename it later in History.
+          You can leave it blank and rename it later from the note.
         </p>
 
         {needsModels && (

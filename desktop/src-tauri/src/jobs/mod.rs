@@ -9,13 +9,14 @@ use tokio::time::{Duration, sleep};
 use crate::storage::{
     Database, JobRow,
     claim_next_job, complete_job, fail_job,
-    list_audio_segments, save_transcript_segment,
-    get_transcript_segments, get_pending_note, update_note_status,
+    list_audio_segments, replace_final_segments,
+    get_meeting_transcript, get_pending_note, update_note_status,
+    get_session, get_user_notes, get_setting,
     TranscriptSegmentRow,
 };
 use crate::stt::SttProcessor;
 use crate::speakers;
-use crate::llm::{LlmClient, LlmProvider, local::LocalAi};
+use crate::llm::{LlmClient, LlmProvider, NotesInput, local::LocalAi, transcript};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_ATTEMPTS: i64 = 3;
@@ -96,6 +97,8 @@ fn run_final_transcribe(
         return Err("STT model not loaded".to_string());
     }
 
+    let languages = crate::stt::processor::transcription_languages(db);
+    let mut rows = Vec::new();
     for source in &["microphone", "system_audio"] {
         let segments = list_audio_segments(db, session_id, source)
             .map_err(|e| e.to_string())?;
@@ -109,7 +112,7 @@ fn run_final_transcribe(
             let samples = read_wav_samples(&seg.file_path)?;
             if samples.is_empty() { continue; }
 
-            let results = stt.transcribe_final(&samples, seg.seq_num as f64 * 30.0)
+            let results = stt.transcribe_final(&samples, seg.seq_num as f64 * 30.0, &languages)
                 .map_err(|e| e.to_string())?;
 
             for (text, start_sec, end_sec) in results {
@@ -126,12 +129,12 @@ fn run_final_transcribe(
                     model_id: Some(crate::stt::MODEL_ID.to_string()),
                     speaker_name,
                 };
-                save_transcript_segment(db, &row).map_err(|e| e.to_string())?;
+                rows.push(row);
             }
         }
     }
 
-    Ok(())
+    replace_final_segments(db, session_id, &rows).map_err(|e| e.to_string())
 }
 
 /// Generate AI meeting notes for a session.
@@ -145,7 +148,7 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
     update_note_status(db, note.id, "generating", None, None, None)
         .map_err(|e| e.to_string())?;
 
-    let segments = get_transcript_segments(db, session_id)
+    let segments = get_meeting_transcript(db, session_id)
         .map_err(|e| e.to_string())?;
 
     if segments.is_empty() {
@@ -154,16 +157,37 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
         return Err("no transcript segments found".to_string());
     }
 
-    // Prefix each line with who said it so the model can attribute decisions
-    // and action-item owners.
-    let transcript: String = segments.iter()
-        .filter(|s| s.is_final)
-        .map(|s| format!("{}: {}", speakers::display_label(&s.source, s.speaker_name.as_deref()), s.text))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let lines: Vec<transcript::Line> = segments
+        .iter()
+        .map(|s| transcript::Line {
+            source: &s.source,
+            speaker_name: s.speaker_name.as_deref(),
+            text: &s.text,
+        })
+        .collect();
+    let session = get_session(db, session_id).map_err(|e| e.to_string())?;
+    let input = NotesInput {
+        title: session
+            .as_ref()
+            .and_then(|s| s.title.clone())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Untitled meeting".into()),
+        date: session
+            .as_ref()
+            .map(|s| crate::commands::export::chrono_format(s.started_at / 1000))
+            .unwrap_or_default(),
+        my_name: get_setting(db, speakers::SELF_NAME_KEY)
+            .ok()
+            .flatten()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "the note-taker".into()),
+        participants: transcript::participants(&lines),
+        user_notes: get_user_notes(db, session_id).map_err(|e| e.to_string())?,
+        turns: transcript::speaker_turns(&lines),
+    };
 
-    log::info!("[jobs:summarize] session={session_id} provider={} words={}",
-        note.provider, transcript.split_whitespace().count());
+    log::info!("[jobs:summarize] session={session_id} provider={} turns={}",
+        note.provider, input.turns.len());
 
     // The local server lives only for this job; it stops when `_server` drops.
     let generated = LlmProvider::from_str(&note.provider).and_then(|provider| {
@@ -174,13 +198,13 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
             }
             hosted => (LlmClient::hosted(hosted)?, None),
         };
-        let json = client.generate_notes(&transcript)?;
-        Ok((json, client.model_id()))
+        let notes = client.generate_notes(&input)?;
+        Ok((notes, client.model_id()))
     });
 
     match generated {
-        Ok((json, model_id)) => {
-            update_note_status(db, note.id, "complete", Some(&json), Some(&model_id), None)
+        Ok((notes, model_id)) => {
+            update_note_status(db, note.id, "complete", Some(&notes), Some(&model_id), None)
                 .map_err(|e| e.to_string())?;
             Ok(())
         }

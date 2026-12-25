@@ -1,7 +1,8 @@
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use serde::{Deserialize, Serialize};
 use crate::audio::{AudioCaptureManager, AudioDevice, CaptureStatus, AudioCallback};
+use crate::audio::level::LevelMeter;
 use crate::recorder::RecorderManager;
 use crate::speakers::SpeakerTracker;
 use crate::stt::SttProcessor;
@@ -46,27 +47,51 @@ pub struct StartCaptureResult {
     pub system_error: Option<String>,
 }
 
+/// Starting capture spins up ScreenCaptureKit and audio threads; run it off the
+/// main thread so the window keeps responding.
 #[tauri::command]
-pub fn cmd_start_capture(
-    manager: State<'_, AudioCaptureManager>,
-    stt: State<'_, Arc<SttProcessor>>,
-    recorder: State<'_, Arc<RecorderManager>>,
-    speakers: State<'_, Arc<SpeakerTracker>>,
-    db: State<'_, Database>,
+pub async fn cmd_start_capture(
+    app: AppHandle,
+    input: StartCaptureInput,
+) -> Result<StartCaptureResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        start_capture(
+            &app.state::<AudioCaptureManager>(),
+            &app.state::<Arc<SttProcessor>>(),
+            &app.state::<Arc<RecorderManager>>(),
+            &app.state::<Arc<SpeakerTracker>>(),
+            &app.state::<Database>(),
+            &app.state::<Arc<LevelMeter>>(),
+            input,
+        )
+    })
+    .await
+    .map_err(|e| format!("start capture task failed: {e}"))
+}
+
+fn start_capture(
+    manager: &AudioCaptureManager,
+    stt: &Arc<SttProcessor>,
+    recorder: &Arc<RecorderManager>,
+    speakers: &Arc<SpeakerTracker>,
+    db: &Database,
+    level: &Arc<LevelMeter>,
     input: StartCaptureInput,
 ) -> StartCaptureResult {
-    let stt_arc = Arc::clone(&*stt);
+    let stt_arc = Arc::clone(stt);
     stt_arc.start_session(input.session_id.clone());
 
     // Start durable segment writers for this session.
-    let sessions_dir = db_sessions_dir(&db);
+    let sessions_dir = db_sessions_dir(db);
     recorder.start_session(&input.session_id, &sessions_dir);
 
     // ── Mic callback: tee → segment writer + STT ─────────────────────────────
     let stt_mic = Arc::clone(&stt_arc);
-    let rec_mic = Arc::clone(&*recorder);
-    let db_mic = db_arc(&db);
-    let mic_cb: AudioCallback = Arc::new(move |_source, samples| {
+    let rec_mic = Arc::clone(recorder);
+    let db_mic = db_arc(db);
+    let level_mic = Arc::clone(level);
+    let mic_cb: AudioCallback = Arc::new(move |source, samples| {
+        level_mic.record(source, &samples);
         // Persist first — if the process is killed the STT result doesn't matter
         // but the audio on disk can be re-transcribed.
         if let Some(w) = rec_mic.mic_writer() {
@@ -88,9 +113,11 @@ pub fn cmd_start_capture(
 
     // ── System audio callback: tee → segment writer + STT ────────────────────
     let stt_sys = Arc::clone(&stt_arc);
-    let rec_sys = Arc::clone(&*recorder);
-    let db_sys = db_arc(&db);
-    let sys_cb: AudioCallback = Arc::new(move |_source, samples| {
+    let rec_sys = Arc::clone(recorder);
+    let db_sys = db_arc(db);
+    let level_sys = Arc::clone(level);
+    let sys_cb: AudioCallback = Arc::new(move |source, samples| {
+        level_sys.record(source, &samples);
         if let Some(w) = rec_sys.system_writer() {
             w.push(&samples, &db_sys);
         }
@@ -108,13 +135,15 @@ pub fn cmd_start_capture(
         }
     };
 
+    level.set_active(mic_started || system_started);
+
     // Meeting speaker names are only useful when meeting audio is captured.
     if system_started {
         let stt_clock = Arc::clone(&stt_arc);
         let clock_session = input.session_id.clone();
         speakers.start(
             input.session_id.clone(),
-            db_arc(&db),
+            db_arc(db),
             Arc::new(move || stt_clock.system_elapsed_sec(&clock_session)),
         );
     }
@@ -127,25 +156,48 @@ pub fn cmd_start_capture(
     }
 }
 
+/// Stopping joins the capture and speaker threads and flushes audio files;
+/// run it off the main thread so the window keeps responding.
 #[tauri::command]
-pub fn cmd_stop_capture(
-    manager: State<'_, AudioCaptureManager>,
-    stt: State<'_, Arc<SttProcessor>>,
-    recorder: State<'_, Arc<RecorderManager>>,
-    speakers: State<'_, Arc<SpeakerTracker>>,
-    db: State<'_, Database>,
+pub async fn cmd_stop_capture(
+    app: AppHandle,
     // Present only for a final stop; absent for pause (no job enqueued).
     session_id: Option<String>,
 ) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        stop_capture(
+            &app.state::<AudioCaptureManager>(),
+            &app.state::<Arc<SttProcessor>>(),
+            &app.state::<Arc<RecorderManager>>(),
+            &app.state::<Arc<SpeakerTracker>>(),
+            &app.state::<Database>(),
+            &app.state::<Arc<LevelMeter>>(),
+            session_id,
+        )
+    })
+    .await
+    .map_err(|e| format!("stop capture task failed: {e}"))?
+}
+
+fn stop_capture(
+    manager: &AudioCaptureManager,
+    stt: &SttProcessor,
+    recorder: &RecorderManager,
+    speakers: &SpeakerTracker,
+    db: &Database,
+    level: &LevelMeter,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    level.set_active(false);
     speakers.stop();
     manager.mic.lock().unwrap().stop()?;
     if let Some(adapter) = manager.system.lock().unwrap().as_mut() {
         let _ = adapter.stop();
     }
-    recorder.stop_session(&db);
+    recorder.stop_session(db);
     stt.stop_session();
     if let Some(sid) = session_id {
-        if let Err(e) = insert_job(&db, &sid, "final_transcribe") {
+        if let Err(e) = insert_job(db, &sid, "final_transcribe") {
             log::error!("[capture] failed to enqueue final_transcribe job: {e}");
         } else {
             log::info!("[capture] final_transcribe job queued for session {sid}");

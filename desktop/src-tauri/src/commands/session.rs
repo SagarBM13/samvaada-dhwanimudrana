@@ -26,6 +26,7 @@ pub fn cmd_create_session(
         chunk_count: None,
         live_segment_count: None,
         title: input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        participants: Vec::new(),
     };
     storage::insert_session(&db, &row).map_err(|e| e.to_string())
 }
