@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { NoteRecord } from "../types";
 import { parseNotes } from "../notes/markdown";
 
@@ -7,6 +7,20 @@ interface Props {
   userNotes: string;
   generating: boolean;
   onRetry: () => void;
+  /** Saves the user's edit of the notes Markdown. */
+  onSave: (markdown: string) => Promise<void>;
+  /** Label of the template the notes were written with, if any. */
+  templateLabel?: string;
+}
+
+/** Who wrote the notes, with which template, and whether they were edited. */
+export function creditLine(note: NoteRecord, templateLabel?: string): string {
+  const parts = [
+    note.provider === "local" ? `Written on this computer by ${note.model_id}` : `Written by ${note.model_id}`,
+  ];
+  if (templateLabel) parts.push(`${templateLabel} template`);
+  if (note.edited_at) parts.push("edited");
+  return parts.join(" · ");
 }
 
 export function enhanceStatus(userNotes: string, started: boolean): string {
@@ -18,7 +32,16 @@ export function enhanceStatus(userNotes: string, started: boolean): string {
  * The AI notes: lines the model wrote are grey, lines that restate the user's
  * own notes stay black. While generating, the user's lines pulse as seeds.
  */
-export function EnhancedNotes({ note, userNotes, generating, onRetry }: Props) {
+export function EnhancedNotes({ note, userNotes, generating, onRetry, onSave, templateLabel }: Props) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => setDraft(null), [note?.id]);
+  const editing = draft !== null;
+  useEffect(() => {
+    if (editing) editor.current?.focus();
+  }, [editing]);
   const blocks = useMemo(
     () => (note?.summary_md ? parseNotes(note.summary_md, userNotes) : []),
     [note?.summary_md, userNotes],
@@ -76,10 +99,58 @@ export function EnhancedNotes({ note, userNotes, generating, onRetry }: Props) {
     );
   }
 
+  const save = async () => {
+    if (draft === null) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(draft);
+      setDraft(null);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (draft !== null) {
+    return (
+      <div className="pane pane--second">
+        <textarea
+          ref={editor}
+          className="notes-editor"
+          value={draft}
+          spellCheck
+          aria-label="Edit notes"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
+            if (e.key === "Escape") setDraft(null);
+          }}
+        />
+        {saveError && <p className="meeting__error">{saveError}</p>}
+        <div className="notes-editor__actions">
+          <button className="btn btn--primary btn--md" disabled={saving} onClick={() => void save()}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+          <button className="btn btn--ghost btn--md" disabled={saving} onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+          <span className="notes-editor__hint">"### " starts a heading, "- " a bullet</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <article className="pane pane--second enhanced" id="panel-editor">
+    <article className="pane pane--second enhanced" id="panel-editor" onDoubleClick={() => setDraft(note?.summary_md ?? "")}>
       {renderBlocks(blocks)}
-      {note?.model_id && <p className="enhanced__credit">Written on this computer by {note.model_id}</p>}
+      <div className="enhanced__footer">
+        {note?.model_id && <p className="enhanced__credit">{creditLine(note, templateLabel)}</p>}
+        <button className="btn btn--ghost btn--md" onClick={() => setDraft(note?.summary_md ?? "")}>
+          Edit
+        </button>
+      </div>
     </article>
   );
 }

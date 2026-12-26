@@ -58,6 +58,34 @@ impl WavWriter {
     }
 }
 
+/// Rewrites the header of a WAV written by `WavWriter` that was never
+/// finished, from the file's actual length. Returns its sample count.
+pub fn repair_header(path: &Path) -> std::io::Result<u32> {
+    use std::io::Seek;
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let len = file.metadata()?.len();
+    let samples = (len.saturating_sub(44) / 2).min(u32::MAX as u64) as u32;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    let mut w = BufWriter::new(&mut file);
+    write_wav_header(&mut w, samples)?;
+    w.flush()?;
+    drop(w);
+    file.sync_all()?;
+    Ok(samples)
+}
+
+/// Reads a 16-bit mono PCM WAV written by `WavWriter` as f32 samples.
+pub fn read_samples(path: &Path) -> std::io::Result<Vec<f32>> {
+    let data = std::fs::read(path)?;
+    if data.len() < 44 {
+        return Ok(Vec::new());
+    }
+    Ok(data[44..]
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
+        .collect())
+}
+
 fn write_wav_header(w: &mut impl Write, num_samples: u32) -> std::io::Result<()> {
     let byte_rate = SAMPLE_RATE * CHANNELS as u32 * BITS_PER_SAMPLE as u32 / 8;
     let block_align = CHANNELS * BITS_PER_SAMPLE / 8;

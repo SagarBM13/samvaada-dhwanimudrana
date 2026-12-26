@@ -21,17 +21,97 @@ const CHUNK_INTRO: &str = "You are writing notes for one part of a longer meetin
 
 const MERGE_INTRO: &str = "You merge notes written for consecutive parts of one meeting into a single set of meeting notes. Combine headings that cover the same topic, remove duplicates, and keep every distinct decision, number and action item.";
 
+const AUTO_HEADINGS_RULE: &str = "- Use at most {max_headings} headings. Group related points under short topic headings (2-5 words) in the order they were discussed.";
+const AUTO_NEXT_STEPS_RULE: &str = "- Finish with \"### Next steps\" listing \"- Owner: action (due date if stated)\". Leave it out if nothing was agreed.";
+
+/// A fixed set of headings for a kind of meeting. Without one, the model
+/// picks topic headings itself.
+pub struct Template {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub headings: &'static [&'static str],
+    /// Extra guidance for this kind of meeting, one rule line.
+    pub guidance: &'static str,
+}
+
+pub const TEMPLATES: [Template; 6] = [
+    Template {
+        id: "standup",
+        label: "Standup",
+        headings: &["Updates", "Blockers", "Next steps"],
+        guidance: "Under Updates, give each person a bullet with their name, then nested bullets for what they did and what they will do next.",
+    },
+    Template {
+        id: "one_on_one",
+        label: "1:1",
+        headings: &["Wins", "Challenges", "Feedback", "Goals and growth", "Next steps"],
+        guidance: "Keep feedback in the words it was given; do not soften or judge it.",
+    },
+    Template {
+        id: "customer_call",
+        label: "Sales or customer call",
+        headings: &["Customer and context", "Needs and pain points", "Objections and concerns", "Pricing and timeline", "Next steps"],
+        guidance: "Record the customer's own words for needs and objections, with any numbers they gave.",
+    },
+    Template {
+        id: "interview",
+        label: "Interview",
+        headings: &["Background", "Strengths", "Concerns", "Candidate's questions", "Next steps"],
+        guidance: "Record evidence from the conversation, not a hiring verdict.",
+    },
+    Template {
+        id: "retrospective",
+        label: "Retrospective",
+        headings: &["What went well", "What didn't go well", "Ideas to improve", "Next steps"],
+        guidance: "Keep each point concrete: what happened and its effect.",
+    },
+    Template {
+        id: "project_planning",
+        label: "Project planning",
+        headings: &["Goals", "Scope", "Timeline and milestones", "Risks", "Decisions", "Next steps"],
+        guidance: "Give every milestone its date and every risk its owner when they were stated.",
+    },
+];
+
+pub fn template(id: &str) -> Option<&'static Template> {
+    TEMPLATES.iter().find(|t| t.id == id)
+}
+
+impl Template {
+    fn rules(&self) -> String {
+        let headings = self
+            .headings
+            .iter()
+            .map(|h| format!("\"### {h}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "- Use exactly these headings, in this order: {headings}. Put each point under the heading it fits. Leave out a heading with nothing to say rather than padding it.\n\
+             - Under \"### Next steps\" list \"- Owner: action (due date if stated)\".\n\
+             - {}",
+            self.guidance
+        )
+    }
+}
+
 pub struct PromptContext<'a> {
     pub max_headings: usize,
     pub my_name: &'a str,
     pub has_user_notes: bool,
     pub is_short_transcript: bool,
+    pub template: Option<&'static Template>,
 }
 
 fn rules(ctx: &PromptContext) -> String {
     let mut out = RULES
         .replace("{max_headings}", &ctx.max_headings.to_string())
         .replace("{my_name}", ctx.my_name);
+    if let Some(template) = ctx.template {
+        let auto_headings = AUTO_HEADINGS_RULE.replace("{max_headings}", &ctx.max_headings.to_string());
+        out = out
+            .replace(&format!("{auto_headings}\n"), "")
+            .replace(&format!("{AUTO_NEXT_STEPS_RULE}\n"), &format!("{}\n", template.rules()));
+    }
     if ctx.has_user_notes {
         out.push('\n');
         out.push_str(USER_NOTES_RULE);
@@ -90,7 +170,30 @@ mod tests {
     use super::*;
 
     fn ctx(has_user_notes: bool) -> PromptContext<'static> {
-        PromptContext { max_headings: 6, my_name: "Sam", has_user_notes, is_short_transcript: false }
+        PromptContext { max_headings: 6, my_name: "Sam", has_user_notes, is_short_transcript: false, template: None }
+    }
+
+    #[test]
+    fn auto_rules_contain_the_topic_and_next_steps_lines() {
+        let auto = notes_system(&ctx(false));
+        assert!(auto.contains(&AUTO_HEADINGS_RULE.replace("{max_headings}", "6")));
+        assert!(auto.contains(AUTO_NEXT_STEPS_RULE));
+    }
+
+    #[test]
+    fn template_replaces_topic_headings_with_its_own() {
+        let c = PromptContext { template: template("retrospective"), ..ctx(true) };
+        let rules = notes_system(&c);
+        assert!(rules.contains("\"### What went well\", \"### What didn't go well\""));
+        assert!(!rules.contains("at most 6 headings"));
+        assert!(!rules.contains(AUTO_NEXT_STEPS_RULE));
+        assert!(rules.contains("Owner: action"));
+        assert!(rules.contains("backbone"), "the user's notes still lead");
+        for t in &TEMPLATES {
+            assert_eq!(t.headings.last(), Some(&"Next steps"), "{}", t.id);
+            let r = notes_system(&PromptContext { template: Some(t), ..ctx(false) });
+            assert!(r.contains(t.guidance) && !r.contains(AUTO_NEXT_STEPS_RULE), "{}", t.id);
+        }
     }
 
     #[test]

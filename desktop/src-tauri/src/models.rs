@@ -13,8 +13,8 @@ pub fn models_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Model files the current version downloads and loads.
-pub fn current_model_files() -> [&'static str; 2] {
-    [crate::stt::MODEL_FILE_NAME, crate::llm::local::MODEL_FILE]
+pub fn current_model_files() -> [&'static str; 3] {
+    [crate::stt::MODEL_FILE_NAME, crate::llm::local::STANDARD.file, crate::llm::local::LIGHT.file]
 }
 
 fn is_current(name: &str) -> bool {
@@ -78,19 +78,20 @@ mod tests {
     #[test]
     fn removes_old_models_but_keeps_current_and_in_progress() {
         let dir = tempfile::tempdir().unwrap();
-        let [stt, llm] = current_model_files();
+        let [stt, standard, light] = current_model_files();
         touch(dir.path(), stt);
-        touch(dir.path(), &format!("{llm}.part"));
+        touch(dir.path(), light);
+        touch(dir.path(), &format!("{standard}.part"));
         touch(dir.path(), "ggml-small-q5_1.bin");
         touch(dir.path(), "ggml-small-q5_1.bin.part");
         touch(dir.path(), SERVER_LOG);
 
         assert_eq!(remove_unused(dir.path()), 2);
-        let mut expected = vec![stt.to_string(), format!("{llm}.part"), SERVER_LOG.to_string()];
+        let mut expected = vec![stt.to_string(), light.to_string(), format!("{standard}.part"), SERVER_LOG.to_string()];
         expected.sort();
         assert_eq!(names(dir.path()), expected);
 
-        assert_eq!(remove_all(dir.path()), 2);
+        assert_eq!(remove_all(dir.path()), 3);
         assert_eq!(names(dir.path()), vec![SERVER_LOG.to_string()]);
     }
 }

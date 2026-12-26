@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionRecord } from "../types";
+import type { NoteTemplate, SessionRecord } from "../types";
 import * as ipc from "../storage/ipc";
 import { useRecorder } from "../recorder/RecorderProvider";
 import { useAiNotesSetup } from "../notes/useAiNotesSetup";
@@ -10,6 +10,7 @@ import { useMeetingData } from "./useMeetingData";
 import { NoteTabs, SparkleIcon, type NoteTab } from "./NoteTabs";
 import { EnhancedNotes, enhanceStatus } from "./EnhancedNotes";
 import { TranscriptTab } from "./TranscriptTab";
+import { PlaybackBar, usePlaybackSrc } from "./PlaybackBar";
 import { attendeeSummary, dayLabel, meetingTitle } from "./format";
 import "./MeetingScreen.css";
 
@@ -18,6 +19,8 @@ interface Props {
   onBack: () => void;
   onChanged: () => void;
 }
+
+const TEMPLATE_STORAGE_KEY = "notes.template";
 
 export function exportBaseName(session: SessionRecord): string {
   return meetingTitle(session).replace(/[\\/:*?"<>|]+/g, "-");
@@ -42,10 +45,33 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
   const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [selfName, setSelfName] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<NoteTemplate[]>([]);
+  const [template, setTemplate] = useState(() => localStorage.getItem(TEMPLATE_STORAGE_KEY) ?? "");
+  const playbackSrc = usePlaybackSrc(id, live);
+  const audio = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     ipc.getSpeakerSettings().then((s) => setSelfName(s.self_name)).catch(() => {});
+    ipc.listNoteTemplates().then(setTemplates).catch(() => {});
   }, []);
+
+  const pickTemplate = (value: string) => {
+    setTemplate(value);
+    localStorage.setItem(TEMPLATE_STORAGE_KEY, value);
+  };
+
+  const seek = (sec: number) => {
+    const el = audio.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, sec);
+    void el.play().catch(() => {});
+  };
+
+  const saveNotes = async (markdown: string) => {
+    if (!latest) return;
+    await ipc.updateNote(latest.id, markdown);
+    await data.refresh();
+  };
   const scroller = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const wasGenerating = useRef(false);
@@ -96,7 +122,7 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
     setChooser(false);
     try {
       await data.flushUserNotes();
-      await ipc.generateNotes(id, provider);
+      await ipc.generateNotes(id, provider, templates.some((t) => t.id === template) ? template : null);
       setTab("enhanced");
       await data.refresh();
     } catch (e) {
@@ -196,6 +222,22 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
                 <PeopleIcon />
                 {attendeeSummary(session.participants ?? [])}
               </span>
+              {showGenerate && templates.length > 0 && (
+                <select
+                  className="template-select"
+                  value={templates.some((t) => t.id === template) ? template : ""}
+                  onChange={(e) => pickTemplate(e.target.value)}
+                  title="How the notes are laid out"
+                  aria-label="Notes template"
+                >
+                  <option value="">Auto layout</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              )}
               {showGenerate && (
                 <button className="btn btn--accent btn--md generate-btn" onClick={() => void generate()}>
                   <SparkleIcon />
@@ -243,7 +285,14 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
                     {enhanceStatus(data.userNotes, latest?.status === "generating")}
                   </div>
                 )}
-                <EnhancedNotes note={latest} userNotes={data.userNotes} generating={generating} onRetry={() => void generate()} />
+                <EnhancedNotes
+                  note={latest}
+                  userNotes={data.userNotes}
+                  generating={generating}
+                  onRetry={() => void generate()}
+                  onSave={saveNotes}
+                  templateLabel={templates.find((t) => t.id === latest?.template)?.label}
+                />
               </>
             )}
             {tab === "transcript" && (
@@ -255,6 +304,7 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
                   paused={paused}
                   selfName={selfName}
                   scroller={scroller}
+                  onSeek={playbackSrc ? seek : undefined}
                 />
                 {data.isTranscribing && <p className="transcript-refining">Improving the transcript…</p>}
               </div>
@@ -265,6 +315,7 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
 
       <div className="meeting__fade" aria-hidden="true" />
       {live && <RecordingBar onShowTranscript={() => setTab(tab === "transcript" ? "private" : "transcript")} transcriptOpen={tab === "transcript"} />}
+      {!live && playbackSrc && <PlaybackBar src={playbackSrc} audio={audio} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

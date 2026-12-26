@@ -86,7 +86,7 @@ Run `llama-server` (from `llama.cpp`) as a Tauri sidecar on `localhost:11434`. T
 
 | Tier | Model | Size |
 |---|---|---|
-| Default | Qwen2.5-3B-Instruct Q4_K_M | ~2 GB |
+| Default | Gemma 3 4B Instruct Q4_K_M | ~2.5 GB |
 | Low-end fallback | Qwen2.5-1.5B Q4_K_M or Phi-3.5-mini | ~1 GB |
 | Hosted (opt-in) | Groq `llama-3.3-70b-versatile` | API key |
 | Hosted (opt-in) | Google AI Studio `gemini-flash-2.0` | API key |

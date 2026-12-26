@@ -9,6 +9,8 @@ pub mod stt;
 pub mod jobs;
 pub mod notes;
 pub mod nub;
+pub mod tray;
+pub mod audio_files;
 pub mod meeting;
 pub mod speakers;
 pub mod local_ai;

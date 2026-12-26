@@ -23,7 +23,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -34,6 +37,17 @@ pub fn run() {
             let db_path = app_data_dir.join("meeting-recorder.db");
             let db = storage::Database::open(&db_path)
                 .expect("Failed to open database");
+
+            let finished = recorder::finish_abandoned_segments(&db);
+            if finished > 0 {
+                log::info!("[recorder] finished {finished} audio segment(s) left open by an earlier run");
+            }
+
+            match storage::remove_orphan_audio(&db) {
+                Ok(0) => {}
+                Ok(freed) => log::info!("[storage] freed {} MB of audio from deleted meetings", freed / 1_000_000),
+                Err(e) => log::warn!("[storage] leftover audio check failed: {e}"),
+            }
 
             // Run startup recovery: detect interrupted sessions
             let recovered = recovery::check_interrupted_sessions(&db)
@@ -59,7 +73,8 @@ pub fn run() {
             if freed > 0 {
                 log::info!("[models] freed {} MB of unused models", freed / 1_000_000);
             }
-            let local_ai = std::sync::Arc::new(llm::local::LocalAi::new(models_dir));
+            let local_model = storage::get_setting(&db, commands::local_ai::LOCAL_MODEL_KEY).ok().flatten();
+            let local_ai = std::sync::Arc::new(llm::local::LocalAi::new(models_dir, local_model.as_deref()));
             jobs::JobRunner::start(
                 db.clone(),
                 std::sync::Arc::clone(&stt_arc),
@@ -75,6 +90,9 @@ pub fn run() {
             level_meter.spawn_emitter(app.handle().clone());
             app.manage(level_meter);
             commands::nub::spawn_hover_watcher(app.handle().clone());
+            if let Err(e) = commands::tray::create(app.handle()) {
+                log::warn!("[tray] menu bar icon unavailable: {e}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -98,6 +116,9 @@ pub fn run() {
             commands::stt::cmd_set_transcription_languages,
             commands::meeting::cmd_retranscribe,
             commands::nub::cmd_set_nub_expanded,
+            commands::capture::cmd_get_microphone,
+            commands::tray::cmd_set_tray_status,
+            commands::capture::cmd_set_microphone,
             commands::meeting::cmd_clean_storage,
             commands::meeting::cmd_delete_downloaded_models,
             commands::transcript::cmd_clear_transcript_segments,
@@ -126,6 +147,12 @@ pub fn run() {
             commands::notes::cmd_list_notes,
             commands::notes::cmd_set_api_key,
             commands::notes::cmd_has_api_key,
+            commands::notes::cmd_set_provider_settings,
+            commands::notes::cmd_list_note_templates,
+            commands::notes::cmd_update_note,
+            commands::local_ai::cmd_set_local_ai_model,
+            commands::audio_files::cmd_get_playback_audio,
+            commands::audio_files::cmd_import_audio,
             commands::notes::cmd_get_user_notes,
             commands::notes::cmd_set_user_notes,
             commands::meeting::cmd_rename_session,

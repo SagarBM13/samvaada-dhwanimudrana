@@ -8,6 +8,8 @@ import type {
 import * as ipc from "../../storage/ipc";
 import { useAiNotesSetup } from "../../notes/useAiNotesSetup";
 import { AiNotesChooser } from "../../components/AiNotesChooser";
+import { getVersion } from "@tauri-apps/api/app";
+import { useAppUpdate } from "../../update/UpdateProvider";
 import "./SettingsScreen.css";
 
 const LANGUAGE_OPTIONS: [ipc.TranscriptionLanguage, string][] = [
@@ -22,6 +24,7 @@ export function SettingsScreen() {
   const [model, setModel] = useState("");
   const [whisperInstalled, setWhisperInstalled] = useState<boolean | null>(null);
   const [languages, setLanguages] = useState<ipc.TranscriptionLanguage[] | null>(null);
+  const [microphone, setMicrophoneState] = useState<string | null>(null);
 
   useEffect(() => {
     void ipc.sttModelStatus().then((st) => {
@@ -29,7 +32,14 @@ export function SettingsScreen() {
       setWhisperInstalled(st.installed);
     });
     void ipc.getTranscriptionLanguages().then(setLanguages).catch(() => setLanguages(["en"]));
+    void ipc.getMicrophone().then(setMicrophoneState).catch(() => {});
   }, []);
+
+  const chooseMicrophone = (name: string | null) => {
+    const prev = microphone;
+    setMicrophoneState(name);
+    ipc.setMicrophone(name).catch(() => setMicrophoneState(prev));
+  };
 
   const toggleLanguage = (code: ipc.TranscriptionLanguage) => {
     if (!languages) return;
@@ -56,6 +66,7 @@ export function SettingsScreen() {
   }, []);
 
   const micDevices = devices.filter((d) => d.source === "microphone");
+  const defaultMic = micDevices.find((d) => d.is_default);
   const sysDevices = devices.filter((d) => d.source === "system_audio");
 
   return (
@@ -74,18 +85,35 @@ export function SettingsScreen() {
 
         <div className="device-group">
           <div className="device-group-label">Microphone</div>
-          {micDevices.length === 0 && (
+          {micDevices.length === 0 ? (
             <div className="device-empty">No microphone devices found.</div>
+          ) : (
+            <>
+              <select
+                className="settings-select"
+                value={microphone ?? ""}
+                onChange={(e) => chooseMicrophone(e.target.value || null)}
+                aria-label="Microphone"
+              >
+                <option value="">
+                  System default{defaultMic ? ` (${defaultMic.name})` : ""}
+                </option>
+                {micDevices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+                {microphone && !micDevices.some((d) => d.id === microphone) && (
+                  <option value={microphone}>{microphone} (not connected)</option>
+                )}
+              </select>
+              {microphone && !micDevices.some((d) => d.id === microphone) && (
+                <div className="settings-desc">
+                  This microphone isn't connected, so recordings use the system default until it is.
+                </div>
+              )}
+            </>
           )}
-          {micDevices.map((d) => (
-            <div
-              key={d.id}
-              className={`device-item ${d.is_default ? "default" : ""}`}
-            >
-              {d.name}
-              {d.is_default && <span className="default-badge">Default</span>}
-            </div>
-          ))}
         </div>
 
         <div className="device-group">
@@ -155,11 +183,66 @@ export function SettingsScreen() {
 
       <StorageSection />
 
+      <UpdatesSection />
+
       <section className="settings-section">
         <h3 className="settings-section-title">Platform Information</h3>
         <PlatformInfo />
       </section>
     </div>
+  );
+}
+
+// ── App updates ───────────────────────────────────────────────────────────────
+
+function UpdatesSection() {
+  const { phase, blockedByRecording, checkNow, install } = useAppUpdate();
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    void getVersion().then(setVersion).catch(() => {});
+  }, []);
+
+  const status = (() => {
+    switch (phase.kind) {
+      case "checking":
+        return "Checking…";
+      case "current":
+        return "You have the latest version.";
+      case "available":
+        return blockedByRecording
+          ? `Version ${phase.version} is available. Install it after this recording.`
+          : `Version ${phase.version} is available.`;
+      case "installing":
+        return phase.percent === null ? "Downloading…" : `Downloading… ${phase.percent}%`;
+      case "failed":
+        return `Couldn't check for updates: ${phase.message}`;
+      default:
+        return null;
+    }
+  })();
+
+  return (
+    <section className="settings-section">
+      <h3 className="settings-section-title">App updates</h3>
+      <p className="settings-desc">Meeting Recorder {version && `version ${version}`}</p>
+      {status && <p className="settings-desc">{status}</p>}
+      <div className="settings-actions">
+        {phase.kind === "available" ? (
+          <button className="settings-btn" onClick={() => void install()} disabled={blockedByRecording}>
+            Restart to update
+          </button>
+        ) : (
+          <button
+            className="settings-btn"
+            onClick={() => void checkNow()}
+            disabled={phase.kind === "checking" || phase.kind === "installing"}
+          >
+            Check for updates
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

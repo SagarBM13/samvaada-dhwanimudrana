@@ -94,7 +94,11 @@ fn run_final_transcribe(
     stt: &SttProcessor,
 ) -> Result<(), String> {
     if !stt.is_model_loaded() {
-        return Err("STT model not loaded".to_string());
+        let path = db.app_data_dir().join("models").join(crate::stt::MODEL_FILE_NAME);
+        if !crate::stt::MODEL.is_installed(&path) {
+            return Err("The speech model isn't downloaded yet. Start a recording once to download it, then redo the transcript.".into());
+        }
+        stt.load_model(&path, db.clone())?;
     }
 
     let languages = crate::stt::processor::transcription_languages(db);
@@ -109,7 +113,8 @@ fn run_final_transcribe(
         log::info!("[jobs:final_transcribe] session={session_id} source={source} segments={}", complete.len());
 
         for seg in &complete {
-            let samples = read_wav_samples(&seg.file_path)?;
+            let samples = crate::recorder::wav::read_samples(std::path::Path::new(&seg.file_path))
+                .map_err(|e| format!("read {}: {e}", seg.file_path))?;
             if samples.is_empty() { continue; }
 
             let results = stt.transcribe_final(&samples, seg.seq_num as f64 * 30.0, &languages)
@@ -184,6 +189,7 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
         participants: transcript::participants(&lines),
         user_notes: get_user_notes(db, session_id).map_err(|e| e.to_string())?,
         turns: transcript::speaker_turns(&lines),
+        template: note.template.as_deref().and_then(crate::llm::prompts::template),
     };
 
     log::info!("[jobs:summarize] session={session_id} provider={} turns={}",
@@ -194,9 +200,9 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
         let (client, _server) = match provider {
             LlmProvider::Local => {
                 let server = local_ai.start_server()?;
-                (LlmClient::local(server.base_url()), Some(server))
+                (LlmClient::local(server.base_url(), server.model_id()), Some(server))
             }
-            hosted => (LlmClient::hosted(hosted)?, None),
+            other => (LlmClient::configured(db, other)?, None),
         };
         let notes = client.generate_notes(&input)?;
         Ok((notes, client.model_id()))
@@ -216,16 +222,4 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
     }
 }
 
-/// Read a 16-bit PCM WAV file and return f32 samples.
-fn read_wav_samples(path: &str) -> Result<Vec<f32>, String> {
-    let data = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    if data.len() < 44 {
-        return Ok(Vec::new());
-    }
-    // Skip 44-byte WAV header, decode i16 LE samples → f32
-    let samples: Vec<f32> = data[44..]
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
-        .collect();
-    Ok(samples)
-}
+

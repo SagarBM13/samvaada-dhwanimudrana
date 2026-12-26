@@ -32,8 +32,9 @@ rustup update stable
 
 ```bash
 # Ubuntu/Debian
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev
+sudo apt install build-essential cmake clang libclang-dev pkg-config \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+  libxdo-dev libssl-dev libasound2-dev libdbus-1-dev
 
 # Fedora
 sudo dnf install webkit2gtk4.1-devel gtk3-devel \
@@ -98,12 +99,27 @@ browser cache directory or configure an alternate model in Settings.
 ### Local AI notes
 
 The installer bundles llama.cpp's `llama-server` (Tauri `externalBin`). The
-notes model (Llama 3.2 3B Instruct, Q4_K_M, ~2 GB) is **not** bundled: the user
-chooses "On this computer" in first-run setup, Settings → AI Notes, or when
-first generating notes, and the app downloads it to
-`<app data>/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf` and checks its SHA-256.
+notes model is **not** bundled: the user chooses "On this computer" in first-run
+setup, Settings → AI Notes, or when first generating notes, and the app
+downloads it to `<app data>/models/` and checks its size and SHA-256. Two models
+are offered:
+
+- Standard: Gemma 3 4B Instruct, Q4_K_M, ~2.5 GB (`google_gemma-3-4b-it-Q4_K_M.gguf`)
+- Light: Qwen 3.5 2B, Q4_K_M, ~1.3 GB (`Qwen3.5-2B-Q4_K_M.gguf`), run with
+  thinking turned off
+
+Light is the default on computers with less than 12 GB of memory; a model
+already downloaded keeps being used. An interrupted or stalled download (no
+data for 30 s) keeps its partial file and continues from there next time.
 Each notes job starts the server on a free 127.0.0.1 port and stops it when the
 job ends. Server output goes to `<app data>/models/llama-server.log`.
+
+### Other ways to make notes
+
+Settings → AI Notes also offers Groq, Google Gemini, OpenAI, Claude and
+OpenRouter (each with an API key kept in the OS keychain), Ollama, and any
+OpenAI-compatible server (address, model and optional key). Every provider's
+model can be changed there.
 
 ## Troubleshooting
 

@@ -2,8 +2,9 @@
 //!
 //! The installer ships llama.cpp's `llama-server` as a Tauri sidecar
 //! (`externalBin`, built by `scripts/build-llama-server.*`). The model is not
-//! bundled: the user chooses to download it (once, ~2 GB) into the app's
-//! models folder. For each notes job the server is started on a free loopback
+//! bundled: the user chooses to download it once into the app's models
+//! folder. Two models are offered: a standard one (~2.5 GB) and a light one
+//! (~1.3 GB) for computers with less memory. For each notes job the server is started on a free loopback
 //! port, used through its OpenAI-compatible API, and stopped when the job ends,
 //! so the model only occupies memory while notes are being generated.
 //!
@@ -23,19 +24,74 @@ use tauri::{AppHandle, Emitter};
 
 use crate::download::ModelFile;
 
-/// Model used for local notes: Llama 3.2 3B Instruct, 4-bit (Q4_K_M).
-pub const MODEL_ID: &str = "llama-3.2-3b-instruct-q4_k_m";
-pub const MODEL_FILE: &str = "Llama-3.2-3B-Instruct-Q4_K_M.gguf";
-const MODEL: ModelFile = ModelFile {
-    url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-    sha256: "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
-    size_bytes: 2_019_377_696,
+/// A local notes model: the file to download and how to run it.
+pub struct LocalModel {
+    /// Stable name stored in settings: "standard" or "light".
+    pub variant: &'static str,
+    pub id: &'static str,
+    pub file: &'static str,
+    download: ModelFile,
+    server_args: &'static [&'static str],
+}
+
+/// Gemma 3 4B Instruct, 4-bit (Q4_K_M).
+pub const STANDARD: LocalModel = LocalModel {
+    variant: "standard",
+    id: "gemma-3-4b-it-q4_k_m",
+    file: "google_gemma-3-4b-it-Q4_K_M.gguf",
+    download: ModelFile {
+        url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf",
+        sha256: "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94",
+        size_bytes: 2_489_758_112,
+    },
+    server_args: &[],
 };
+
+/// Qwen 3.5 2B, 4-bit (Q4_K_M). Thinking is turned off: with it on, the
+/// reasoning uses up the reply budget and the notes come back empty.
+pub const LIGHT: LocalModel = LocalModel {
+    variant: "light",
+    id: "qwen3.5-2b-q4_k_m",
+    file: "Qwen3.5-2B-Q4_K_M.gguf",
+    download: ModelFile {
+        url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+        sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        size_bytes: 1_280_835_840,
+    },
+    server_args: &["--reasoning-budget", "0"],
+};
+
+pub const MODELS: [&LocalModel; 2] = [&STANDARD, &LIGHT];
+
+/// Computers with less memory than this get the light model by default.
+const LIGHT_BELOW_MEMORY_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+
+pub fn model_for_variant(variant: &str) -> Option<&'static LocalModel> {
+    MODELS.into_iter().find(|m| m.variant == variant)
+}
+
+/// The light model when the computer has less than 12 GB of memory;
+/// otherwise, or when memory is unknown, the standard model.
+pub fn recommended_model(memory_bytes: Option<u64>) -> &'static LocalModel {
+    match memory_bytes {
+        Some(bytes) if bytes < LIGHT_BELOW_MEMORY_BYTES => &LIGHT,
+        _ => &STANDARD,
+    }
+}
+
+/// The model to use: the user's choice, else a model already downloaded
+/// (standard first), else the recommendation for this computer's memory.
+fn initial_model(models_dir: &Path, chosen: Option<&str>, memory_bytes: Option<u64>) -> &'static LocalModel {
+    chosen
+        .and_then(model_for_variant)
+        .or_else(|| MODELS.into_iter().find(|m| m.download.is_installed(&models_dir.join(m.file))))
+        .unwrap_or_else(|| recommended_model(memory_bytes))
+}
 
 /// Context window for the server; the notes prompts chunk transcripts to
 /// ~1,500 words, well inside this.
 const CONTEXT_TOKENS: &str = "8192";
-/// Loading a 2 GB model from a cold disk can take a while on older machines.
+/// Loading a 2.5 GB model from a cold disk can take a while on older machines.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub const EVENT_PROGRESS: &str = "local-ai-progress";
@@ -57,6 +113,19 @@ pub struct LocalAiStatus {
     pub server_bundled: bool,
     pub model: ModelState,
     pub model_size_bytes: u64,
+    /// "standard" or "light": the model local notes use.
+    pub variant: &'static str,
+    /// The variant suggested for this computer's memory.
+    pub recommended: &'static str,
+    pub memory_bytes: Option<u64>,
+    pub options: Vec<LocalModelOption>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalModelOption {
+    pub variant: &'static str,
+    pub size_bytes: u64,
+    pub installed: bool,
 }
 
 /// Transient download state; `Ready`/`NotDownloaded` come from the file itself.
@@ -69,19 +138,46 @@ enum Download {
 pub struct LocalAi {
     models_dir: PathBuf,
     server_bin: Option<PathBuf>,
+    memory_bytes: Option<u64>,
+    model: Mutex<&'static LocalModel>,
     download: Mutex<Download>,
 }
 
 impl LocalAi {
-    pub fn new(models_dir: PathBuf) -> Self {
+    /// `chosen` is the variant saved in settings, if the user picked one.
+    pub fn new(models_dir: PathBuf, chosen: Option<&str>) -> Self {
         let server_bin = locate_server_binary();
         match &server_bin {
             Some(p) => log::info!("[local-ai] server binary: {}", p.display()),
             None => log::warn!("[local-ai] llama-server not found next to the app executable"),
         }
-        let local = LocalAi { models_dir, server_bin, download: Mutex::new(Download::Idle) };
+        let memory_bytes = total_memory_bytes();
+        let model = initial_model(&models_dir, chosen, memory_bytes);
+        log::info!("[local-ai] notes model: {} (memory {:?} bytes)", model.id, memory_bytes);
+        let local = LocalAi {
+            models_dir,
+            server_bin,
+            memory_bytes,
+            model: Mutex::new(model),
+            download: Mutex::new(Download::Idle),
+        };
         local.stop_leftover_servers();
         local
+    }
+
+    fn model(&self) -> &'static LocalModel {
+        *self.model.lock().unwrap()
+    }
+
+    /// Switches local notes to `variant`. Refused while a download runs.
+    pub fn set_variant(&self, variant: &str) -> Result<(), String> {
+        let model = model_for_variant(variant).ok_or_else(|| format!("unknown local model: {variant}"))?;
+        let download = self.download.lock().unwrap();
+        if matches!(*download, Download::Running { .. }) {
+            return Err("Wait for the current download to finish before switching models.".into());
+        }
+        *self.model.lock().unwrap() = model;
+        Ok(())
     }
 
     /// Stops servers left running by a previous app process that was killed
@@ -91,28 +187,42 @@ impl LocalAi {
     /// exactly this app's server binary followed by this app's model path.
     fn stop_leftover_servers(&self) {
         let Some(bin) = &self.server_bin else { return };
-        let ours = format!("{} --model {}", bin.display(), self.model_path().display());
-        for pid in leftover_server_pids(&ours) {
-            log::warn!("[local-ai] stopping leftover server pid {pid} from a previous run");
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+        for model in MODELS {
+            let ours = format!("{} --model {}", bin.display(), self.path_of(model).display());
+            for pid in leftover_server_pids(&ours) {
+                log::warn!("[local-ai] stopping leftover server pid {pid} from a previous run");
+                let _ = Command::new("kill").arg(pid.to_string()).status();
+            }
         }
     }
 
-    fn model_path(&self) -> PathBuf {
-        self.models_dir.join(MODEL_FILE)
+    fn path_of(&self, model: &LocalModel) -> PathBuf {
+        self.models_dir.join(model.file)
     }
 
     pub fn status(&self) -> LocalAiStatus {
+        let current = self.model();
         let model = match &*self.download.lock().unwrap() {
             Download::Running { percent } => ModelState::Downloading { percent: *percent },
-            _ if MODEL.is_installed(&self.model_path()) => ModelState::Ready,
+            _ if current.download.is_installed(&self.path_of(current)) => ModelState::Ready,
             Download::Failed(message) => ModelState::Failed { message: message.clone() },
             Download::Idle => ModelState::NotDownloaded,
         };
         LocalAiStatus {
             server_bundled: self.server_bin.is_some(),
             model,
-            model_size_bytes: MODEL.size_bytes,
+            model_size_bytes: current.download.size_bytes,
+            variant: current.variant,
+            recommended: recommended_model(self.memory_bytes).variant,
+            memory_bytes: self.memory_bytes,
+            options: MODELS
+                .into_iter()
+                .map(|m| LocalModelOption {
+                    variant: m.variant,
+                    size_bytes: m.download.size_bytes,
+                    installed: m.download.is_installed(&self.path_of(m)),
+                })
+                .collect(),
         }
     }
 
@@ -121,7 +231,7 @@ impl LocalAi {
     pub fn unavailable_reason(&self) -> Option<String> {
         if self.server_bin.is_none() {
             return Some(
-                "This copy of the app doesn't include the local AI. Choose Groq or Gemini instead."
+                "This copy of the app doesn't include the local AI. Choose another way to make notes in Settings → AI Notes."
                     .to_string(),
             );
         }
@@ -131,7 +241,7 @@ impl LocalAi {
                 "The local AI model is still downloading ({percent}%). Try again when it finishes."
             )),
             _ => Some(
-                "The local AI model isn't downloaded yet. Download it in Settings → AI Notes, or choose Groq or Gemini."
+                "The local AI model isn't downloaded yet. Download it in Settings → AI Notes, or choose another way to make notes there."
                     .to_string(),
             ),
         }
@@ -140,20 +250,23 @@ impl LocalAi {
     /// Downloads the model if needed, emitting progress events. Returns
     /// immediately when the model is present or a download is running.
     pub async fn download(&self, app: &AppHandle) -> Result<(), String> {
-        {
+        let model = {
             let mut state = self.download.lock().unwrap();
             if matches!(*state, Download::Running { .. }) {
                 return Ok(());
             }
-            MODEL.remove_if_damaged(&self.model_path());
-            if MODEL.is_installed(&self.model_path()) {
+            let model = self.model();
+            let path = self.path_of(model);
+            if model.download.is_installed(&path) {
                 app.emit(EVENT_READY, ()).ok();
                 return Ok(());
             }
             *state = Download::Running { percent: 0 };
-        }
-        let result = MODEL
-            .download(&self.model_path(), |pct| {
+            model
+        };
+        let result = model
+            .download
+            .download(&self.path_of(model), |pct| {
                 *self.download.lock().unwrap() = Download::Running { percent: pct };
                 app.emit(EVENT_PROGRESS, pct).ok();
             })
@@ -181,15 +294,17 @@ impl LocalAi {
             return Err(reason);
         }
         let bin = self.server_bin.as_ref().ok_or("local AI server missing")?;
+        let model = self.model();
         let port = free_loopback_port()?;
         let log_path = self.models_dir.join(crate::models::SERVER_LOG);
         let log = File::create(&log_path).map_err(|e| format!("Couldn't create {}: {e}", log_path.display()))?;
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
 
         let child = Command::new(bin)
-            .arg("--model").arg(self.model_path())
+            .arg("--model").arg(self.path_of(model))
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .args(["--ctx-size", CONTEXT_TOKENS, "--n-gpu-layers", "99"])
+            .args(model.server_args)
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(log_err)
@@ -197,7 +312,12 @@ impl LocalAi {
             .map_err(|e| format!("Couldn't start the local AI: {e}"))?;
         log::info!("[local-ai] server pid {} starting on port {port}", child.id());
 
-        let mut server = LocalServer { child, base_url: format!("http://127.0.0.1:{port}/v1"), log_path };
+        let mut server = LocalServer {
+            child,
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            model_id: model.id,
+            log_path,
+        };
         server.wait_until_ready(port)?;
         Ok(server)
     }
@@ -207,6 +327,7 @@ impl LocalAi {
 pub struct LocalServer {
     child: Child,
     base_url: String,
+    model_id: &'static str,
     log_path: PathBuf,
 }
 
@@ -214,6 +335,10 @@ impl LocalServer {
     /// OpenAI-compatible base URL, e.g. `http://127.0.0.1:53211/v1`.
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn model_id(&self) -> &'static str {
+        self.model_id
     }
 
     fn wait_until_ready(&mut self, port: u16) -> Result<(), String> {
@@ -295,6 +420,41 @@ fn parse_ps_matches(ps_output: &str, ours: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Physical memory of this computer, when it can be read.
+#[cfg(target_os = "macos")]
+fn total_memory_bytes() -> Option<u64> {
+    let out = Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn total_memory_bytes() -> Option<u64> {
+    parse_meminfo_total(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+#[cfg(target_os = "windows")]
+fn total_memory_bytes() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+    Some(status.ullTotalPhys)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn total_memory_bytes() -> Option<u64> {
+    None
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_meminfo_total(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
 fn free_loopback_port() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("No free local port: {e}"))?;
     listener.local_addr().map(|a| a.port()).map_err(|e| e.to_string())
@@ -312,7 +472,35 @@ fn log_tail(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_ps_matches;
+    use super::*;
+
+    const GB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn light_model_only_below_twelve_gigabytes() {
+        assert_eq!(recommended_model(Some(8 * GB)).variant, "light");
+        assert_eq!(recommended_model(Some(16 * GB)).variant, "standard");
+        assert_eq!(recommended_model(None).variant, "standard");
+    }
+
+    #[test]
+    fn choice_then_downloaded_model_then_memory_decide() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(initial_model(dir.path(), None, Some(8 * GB)).variant, "light");
+        assert_eq!(initial_model(dir.path(), Some("standard"), Some(8 * GB)).variant, "standard");
+
+        let standard = dir.path().join(STANDARD.file);
+        std::fs::File::create(&standard).unwrap().set_len(STANDARD.download.size_bytes).unwrap();
+        assert_eq!(initial_model(dir.path(), None, Some(8 * GB)).variant, "standard", "an existing download keeps being used");
+        assert_eq!(initial_model(dir.path(), Some("light"), Some(16 * GB)).variant, "light");
+        assert_eq!(initial_model(dir.path(), Some("bogus"), Some(16 * GB)).variant, "standard");
+    }
+
+    #[test]
+    fn reads_total_memory_from_meminfo() {
+        assert_eq!(parse_meminfo_total("MemTotal:       16318428 kB\nMemFree: 1 kB\n"), Some(16318428 * 1024));
+        assert_eq!(parse_meminfo_total("MemFree: 1 kB\n"), None);
+    }
 
     #[test]
     fn matches_only_this_apps_server_and_model() {

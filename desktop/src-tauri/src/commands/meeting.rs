@@ -61,10 +61,13 @@ pub fn cmd_get_storage_stats(app: AppHandle) -> Result<StorageStats, String> {
     storage_stats(&app)
 }
 
-/// Removes model files this version no longer uses, then reports usage.
+/// Removes model files this version no longer uses and audio left from deleted meetings, then reports usage.
 #[tauri::command]
 pub fn cmd_clean_storage(app: AppHandle) -> Result<StorageStats, String> {
     crate::models::remove_unused(&crate::models::models_dir(&app)?);
+    if let Err(e) = crate::storage::remove_orphan_audio(&app.state::<Database>()) {
+        log::warn!("[storage] leftover audio check failed: {e}");
+    }
     storage_stats(&app)
 }
 
@@ -87,9 +90,7 @@ pub fn cmd_delete_downloaded_models(
 }
 
 fn storage_stats(app: &AppHandle) -> Result<StorageStats, String> {
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-
-    let sessions_bytes = dir_size(&app_data.join("sessions"));
+    let sessions_bytes = dir_size(&crate::storage::sessions_dir(&app.state::<Database>()));
     let models_bytes   = dir_size(&crate::models::models_dir(app)?);
 
     Ok(StorageStats {

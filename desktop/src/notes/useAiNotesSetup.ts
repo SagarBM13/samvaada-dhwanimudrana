@@ -1,37 +1,38 @@
 /**
- * useAiNotesSetup — how the user wants AI notes made (on this computer, Groq
- * or Gemini), the local model download, and saved API keys. Shared by the
- * first-run setup, Settings and the notes panel.
+ * useAiNotesSetup — how the user wants AI notes made (on this computer, or a
+ * provider such as Groq, Gemini, OpenAI, Claude, OpenRouter, Ollama or a
+ * custom server), the local model download, models and saved API keys.
+ * Shared by the first-run setup, Settings and the notes panel.
  */
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as ipc from "../storage/ipc";
-import type { AiNotesSetup, NotesChoice, NotesProvider } from "../types";
+import type { AiNotesSetup, LocalModelVariant, NotesChoice, NotesProvider, ProviderSettings, RemoteProvider } from "../types";
 
 export interface AiNotesSetupState {
   setup: AiNotesSetup | null;
-  hasKey: Record<"groq" | "gemini", boolean>;
   error: string | null;
+  provider: (id: RemoteProvider) => ProviderSettings | undefined;
   /** True when notes can be generated with `provider` right now. */
   isReady: (provider: NotesProvider) => boolean;
   chooseLocal: () => Promise<void>;
-  saveKey: (provider: "groq" | "gemini", key: string) => Promise<void>;
+  chooseLocalModel: (variant: LocalModelVariant) => Promise<void>;
+  saveKey: (provider: RemoteProvider, key: string) => Promise<void>;
+  saveSettings: (provider: RemoteProvider, model: string, baseUrl: string | null) => Promise<boolean>;
   choose: (choice: NotesChoice) => Promise<void>;
+}
+
+/** Whether a provider has what it needs: a key if required, an address and a model. */
+export function providerReady(p: ProviderSettings): boolean {
+  return (!p.needs_key || p.has_key) && !!p.base_url && p.model.trim().length > 0;
 }
 
 export function useAiNotesSetup(): AiNotesSetupState {
   const [setup, setSetup] = useState<AiNotesSetup | null>(null);
-  const [hasKey, setHasKey] = useState({ groq: false, gemini: false });
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [s, groq, gemini] = await Promise.all([
-      ipc.getAiNotesSetup(),
-      ipc.hasApiKey("groq"),
-      ipc.hasApiKey("gemini"),
-    ]);
-    setSetup(s);
-    setHasKey({ groq, gemini });
+    setSetup(await ipc.getAiNotesSetup());
   }, []);
 
   useEffect(() => {
@@ -62,45 +63,69 @@ export function useAiNotesSetup(): AiNotesSetupState {
     };
   }, [refresh]);
 
-  const choose = useCallback(
-    async (choice: NotesChoice) => {
-      await ipc.setAiNotesProvider(choice);
-      await refresh();
+  const attempt = useCallback(
+    async (work: () => Promise<void>): Promise<boolean> => {
+      setError(null);
+      try {
+        await work();
+        await refresh();
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      }
     },
     [refresh],
+  );
+
+  const choose = useCallback(
+    async (choice: NotesChoice) => {
+      await attempt(() => ipc.setAiNotesProvider(choice));
+    },
+    [attempt],
   );
 
   const chooseLocal = useCallback(async () => {
-    setError(null);
-    await ipc.setAiNotesProvider("local");
-    await ipc.downloadLocalAi();
-    await refresh();
-  }, [refresh]);
+    await attempt(async () => {
+      await ipc.setAiNotesProvider("local");
+      await ipc.downloadLocalAi();
+    });
+  }, [attempt]);
+
+  const chooseLocalModel = useCallback(
+    async (variant: LocalModelVariant) => {
+      await attempt(() => ipc.setLocalAiModel(variant));
+    },
+    [attempt],
+  );
 
   const saveKey = useCallback(
-    async (provider: "groq" | "gemini", key: string) => {
-      setError(null);
-      try {
+    async (provider: RemoteProvider, key: string) => {
+      await attempt(async () => {
         await ipc.setApiKey(provider, key.trim());
         await ipc.setAiNotesProvider(provider);
-        await refresh();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
+      });
     },
-    [refresh],
+    [attempt],
   );
+
+  const saveSettings = useCallback(
+    (provider: RemoteProvider, model: string, baseUrl: string | null) =>
+      attempt(() => ipc.setProviderSettings(provider, model, baseUrl)),
+    [attempt],
+  );
+
+  const provider = useCallback((id: RemoteProvider) => setup?.providers.find((p) => p.id === id), [setup]);
 
   const isReady = useCallback(
-    (provider: NotesProvider) => {
+    (id: NotesProvider) => {
       if (!setup) return false;
-      if (provider === "local") {
-        return setup.local.server_bundled && setup.local.model.state === "ready";
-      }
-      return hasKey[provider];
+      if (id === "local") return setup.local.server_bundled && setup.local.model.state === "ready";
+      const p = setup.providers.find((x) => x.id === id);
+      return !!p && providerReady(p);
     },
-    [setup, hasKey],
+    [setup],
   );
 
-  return { setup, hasKey, error, isReady, chooseLocal, saveKey, choose };
+  return { setup, error, provider, isReady, chooseLocal, chooseLocalModel, saveKey, saveSettings, choose };
 }

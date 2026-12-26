@@ -19,8 +19,11 @@ import type {
   SpeakerSettings,
   SpeakerSnapshot,
   AiNotesSetup,
+  LocalModelVariant,
+  NoteTemplate,
   NotesChoice,
   NotesProvider,
+  RemoteProvider,
 } from "../types";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -175,6 +178,15 @@ export async function clearTranscriptSegments(
 
 export async function listAudioDevices(): Promise<AudioDevice[]> {
   return invoke<AudioDevice[]>("cmd_list_audio_devices");
+}
+
+/** Microphone chosen in Settings (device name); null means the system default. */
+export function getMicrophone(): Promise<string | null> {
+  return invoke<string | null>("cmd_get_microphone");
+}
+
+export function setMicrophone(name: string | null): Promise<void> {
+  return invoke("cmd_set_microphone", { name });
 }
 
 export async function startCapture(
@@ -333,10 +345,43 @@ export async function exportMarkdown(sessionId: string): Promise<string> {
 export async function generateNotes(
   sessionId: string,
   provider: NotesProvider,
+  template: string | null = null,
 ): Promise<number> {
   return invoke<number>("cmd_generate_notes", {
-    input: { session_id: sessionId, provider },
+    input: { session_id: sessionId, provider, template },
   });
+}
+
+export async function listNoteTemplates(): Promise<NoteTemplate[]> {
+  return invoke<NoteTemplate[]>("cmd_list_note_templates");
+}
+
+/** Saves the user's edit of finished AI notes. */
+export async function updateNote(noteId: number, summaryMd: string): Promise<void> {
+  await invoke("cmd_update_note", { noteId, summaryMd });
+}
+
+/** Model and, for Ollama and custom servers, address; empty restores defaults. */
+export async function setProviderSettings(
+  provider: RemoteProvider,
+  model: string,
+  baseUrl: string | null,
+): Promise<void> {
+  await invoke("cmd_set_provider_settings", { provider, model, baseUrl });
+}
+
+export async function setLocalAiModel(variant: LocalModelVariant): Promise<void> {
+  await invoke("cmd_set_local_ai_model", { variant });
+}
+
+/** Path of one audio file with the whole meeting; null when there is none. */
+export async function getPlaybackAudio(sessionId: string): Promise<string | null> {
+  return invoke<string | null>("cmd_get_playback_audio", { sessionId });
+}
+
+/** Asks for an audio file and makes a meeting from it; null when cancelled. */
+export async function importAudio(): Promise<{ session_id: string } | null> {
+  return invoke<{ session_id: string } | null>("cmd_import_audio");
 }
 
 export async function listNotes(sessionId: string): Promise<NoteRecord[]> {

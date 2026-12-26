@@ -115,6 +115,8 @@ export interface TranscriptTurn {
   speaker: SpeakerKey;
   showLabel: boolean;
   text: string;
+  /** Seconds from the start of the recording. */
+  startSec: number;
 }
 
 export interface MinuteGroup {
@@ -144,6 +146,7 @@ export function groupTranscript(segments: TranscriptSegment[], startedAt: number
       speaker,
       showLabel: !prev || !sameSpeaker(prev, speaker),
       text,
+      startSec: seg.start_time_sec,
     });
     prev = speaker;
   }

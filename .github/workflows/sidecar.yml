@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-22.04]
     defaults:
       run:
         working-directory: desktop
@@ -36,8 +36,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake
+
+      - name: Build (macOS, Linux)
+        if: runner.os != 'Windows'
         run: ./scripts/build-llama-server.sh
 
       - name: Build (Windows)

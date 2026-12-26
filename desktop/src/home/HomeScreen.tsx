@@ -64,6 +64,24 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
 
   const groups = groupByDay(visible);
   const starting = recorder.busy === "start";
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const importAudio = async () => {
+    setImportError(null);
+    setImporting(true);
+    try {
+      const imported = await ipc.importAudio();
+      if (imported) {
+        onDeleted();
+        onOpen(imported.session_id);
+      }
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const remove = async (s: SessionRecord) => {
     const ok = await ipc
@@ -80,6 +98,14 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
         <header className="home__header">
           <h1 className="home__title">Home</h1>
           <button
+            className="btn btn--ghost btn--lg home__import"
+            onClick={() => void importAudio()}
+            disabled={importing}
+            title="Make a note from an audio file (MP3, M4A, WAV, FLAC…)"
+          >
+            {importing ? "Importing…" : "Import audio"}
+          </button>
+          <button
             className="btn btn--primary btn--lg"
             onClick={() => void recorder.startNewNote()}
             disabled={recorder.busy !== null || recorder.status === "RECORDING" || recorder.status === "PAUSED"}
@@ -88,6 +114,8 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
             {starting ? "Starting…" : "New note"}
           </button>
         </header>
+
+        {importError && <p className="home__error" role="alert">{importError}</p>}
 
         <PermissionBanner state={permission.state} message={permission.message} platform={platform()} />
 

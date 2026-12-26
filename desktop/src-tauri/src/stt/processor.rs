@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use serde::Serialize;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
-use crate::stt::buffer::VadBuffer;
+use crate::stt::text;
+use crate::stt::vad::{self, StreamVad, Utterance};
 use crate::storage::{Database, TranscriptSegmentRow, get_setting, save_transcript_segment};
 use crate::speakers;
 
@@ -81,12 +82,58 @@ impl InferenceThread {
     }
 }
 
+/// One captured audio stream within the active session.
+struct StreamState {
+    vad: StreamVad,
+    /// Session time at which this stretch of capture began (non-zero after a resume).
+    base_sec: f64,
+    elapsed_sec: f64,
+}
+
+impl StreamState {
+    fn new(offset_sec: f64) -> Self {
+        Self { vad: StreamVad::new(), base_sec: offset_sec, elapsed_sec: offset_sec }
+    }
+
+    fn request(&self, session_id: &str, utterance: Utterance) -> InferenceRequest {
+        let start_sec = self.base_sec + utterance.start_sample as f64 / SAMPLE_RATE as f64;
+        InferenceRequest {
+            audio_fp: audio_fingerprint(&utterance.samples),
+            samples: utterance.samples,
+            start_sec,
+            session_id: session_id.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Stream {
+    Mic,
+    Sys,
+}
+
+impl Stream {
+    fn tag(self) -> &'static str {
+        match self {
+            Stream::Mic => "mic",
+            Stream::Sys => "sys",
+        }
+    }
+}
+
 struct ActiveSession {
     session_id: String,
-    mic_buffer: VadBuffer,
-    sys_buffer: VadBuffer,
-    mic_elapsed_sec: f64,
-    sys_elapsed_sec: f64,
+    mic: StreamState,
+    sys: StreamState,
+}
+
+impl ActiveSession {
+    fn stream(&mut self, stream: Stream) -> &mut StreamState {
+        match stream {
+            Stream::Mic => &mut self.mic,
+            Stream::Sys => &mut self.sys,
+        }
+    }
 }
 
 struct Inner {
@@ -170,7 +217,14 @@ impl SttProcessor {
             .session
             .as_ref()
             .filter(|s| s.session_id == session_id)
-            .map(|s| s.sys_elapsed_sec)
+            .map(|s| s.sys.elapsed_sec)
+    }
+
+    /// True while `session_id` is recording or paused in this run of the app.
+    pub fn holds_session(&self, session_id: &str) -> bool {
+        let inner = self.0.lock().unwrap();
+        inner.session.as_ref().is_some_and(|s| s.session_id == session_id)
+            || inner.paused_session_id.as_deref() == Some(session_id)
     }
 
     pub fn start_session(&self, session_id: String) {
@@ -188,10 +242,8 @@ impl SttProcessor {
 
         inner.session = Some(ActiveSession {
             session_id,
-            mic_buffer: VadBuffer::new(),
-            sys_buffer: VadBuffer::new(),
-            mic_elapsed_sec: offset,
-            sys_elapsed_sec: offset,
+            mic: StreamState::new(offset),
+            sys: StreamState::new(offset),
         });
         log::info!("[stt] session started, offset={offset:.1}s");
     }
@@ -202,7 +254,7 @@ impl SttProcessor {
             let mut inner = self.0.lock().unwrap();
 
             let saved = inner.session.as_ref()
-                .map(|s| (s.session_id.clone(), s.mic_elapsed_sec));
+                .map(|s| (s.session_id.clone(), s.mic.elapsed_sec));
 
             let mic_tx = inner.mic_thread.as_ref().map(|t| t.tx.clone());
             let sys_tx = inner.sys_thread.as_ref().map(|t| t.tx.clone());
@@ -211,26 +263,9 @@ impl SttProcessor {
             let mut flush_sys: Option<InferenceRequest> = None;
 
             if let Some(sess) = inner.session.as_mut() {
-                if let Some(utterance) = sess.mic_buffer.flush() {
-                    let dur = utterance.len() as f64 / SAMPLE_RATE as f64;
-                    let start = (sess.mic_elapsed_sec - dur).max(0.0);
-                    flush_mic = Some(InferenceRequest {
-                        samples: utterance,
-                        start_sec: start,
-                        session_id: sess.session_id.clone(),
-                        audio_fp: audio_fingerprint(&[]), // placeholder
-                    });
-                }
-                if let Some(utterance) = sess.sys_buffer.flush() {
-                    let dur = utterance.len() as f64 / SAMPLE_RATE as f64;
-                    let start = (sess.sys_elapsed_sec - dur).max(0.0);
-                    flush_sys = Some(InferenceRequest {
-                        samples: utterance,
-                        start_sec: start,
-                        session_id: sess.session_id.clone(),
-                        audio_fp: audio_fingerprint(&[]),
-                    });
-                }
+                let id = sess.session_id.clone();
+                flush_mic = sess.mic.vad.flush().map(|u| sess.mic.request(&id, u));
+                flush_sys = sess.sys.vad.flush().map(|u| sess.sys.request(&id, u));
             }
 
             inner.session = None;
@@ -257,43 +292,44 @@ impl SttProcessor {
     }
 
     pub fn add_mic_audio(&self, samples: &[f32]) {
-        // Phase 1: build request inside lock
-        let (tx, request) = {
-            let mut inner = self.0.lock().unwrap();
-            let tx = match inner.mic_thread.as_ref() {
-                Some(t) => t.tx.clone(),
-                None => return,
-            };
-            let sess = match inner.session.as_mut() {
-                Some(s) => s,
-                None => return,
-            };
-            sess.mic_elapsed_sec += samples.len() as f64 / SAMPLE_RATE as f64;
-            match sess.mic_buffer.push(samples) {
-                Some(utterance) => {
-                    let dur = utterance.len() as f64 / SAMPLE_RATE as f64;
-                    let start = (sess.mic_elapsed_sec - dur).max(0.0);
-                    let fp = audio_fingerprint(&utterance);
-                    (tx, Some(InferenceRequest {
-                        samples: utterance,
-                        start_sec: start,
-                        session_id: sess.session_id.clone(),
-                        audio_fp: fp,
-                    }))
-                }
-                None => return,
-            }
-        }; // mutex released
+        self.add_audio(Stream::Mic, samples);
+    }
 
-        // Phase 2: blocking send outside lock — backpressure, no drops
-        if let Some(req) = request {
+    pub fn add_sys_audio(&self, samples: &[f32]) {
+        self.add_audio(Stream::Sys, samples);
+    }
+
+    /// Feeds captured 16 kHz audio to the stream's speech detector and queues
+    /// each finished clip for transcription.
+    fn add_audio(&self, stream: Stream, samples: &[f32]) {
+        let (tx, requests) = {
+            let mut inner = self.0.lock().unwrap();
+            let thread = match stream {
+                Stream::Mic => inner.mic_thread.as_ref(),
+                Stream::Sys => inner.sys_thread.as_ref(),
+            };
+            let Some(tx) = thread.map(|t| t.tx.clone()) else { return };
+            let Some(sess) = inner.session.as_mut() else { return };
+            let id = sess.session_id.clone();
+            let state = sess.stream(stream);
+            state.elapsed_sec += samples.len() as f64 / SAMPLE_RATE as f64;
+            let utterances = state.vad.push(samples);
+            let requests: Vec<InferenceRequest> =
+                utterances.into_iter().map(|u| state.request(&id, u)).collect();
+            (tx, requests)
+        };
+
+        // Blocking send outside the lock: backpressure, never dropped.
+        for req in requests {
             if let Err(e) = tx.send(req) {
-                log::warn!("[stt:mic] inference channel closed: {e}");
+                log::warn!("[stt:{}] inference channel closed: {e}", stream.tag());
+                return;
             }
         }
     }
 
-    /// Run a final-pass transcription over a complete audio buffer (from stored WAV).
+    /// Run a final-pass transcription over a complete audio buffer (from stored WAV):
+    /// speech-only windows cut at pauses, so nothing is transcribed twice.
     /// Returns (text, start_sec, end_sec) tuples with Whisper timestamps.
     /// `time_offset_sec` is added to all timestamps so they're anchored to the session start.
     pub fn transcribe_final(
@@ -319,37 +355,26 @@ impl SttProcessor {
         params.set_suppress_blank(true);
         params.set_no_speech_thold(0.4);
 
-        // Chunk into 30-second windows with 5-second stride to avoid seam artefacts.
-        const CHUNK: usize = 16_000 * 30;
-        const STRIDE: usize = 16_000 * 5;
+        let windows = vad::speech_windows(samples);
+        log::info!("[stt:final] {} speech windows in {:.0}s of audio", windows.len(), samples.len() as f64 / SAMPLE_RATE as f64);
 
         let mut results: Vec<(String, f64, f64)> = Vec::new();
-        let mut offset = 0;
-
-        while offset < samples.len() {
-            let end = (offset + CHUNK).min(samples.len());
-            let chunk = &samples[offset..end];
-            let chunk_start_sec = offset as f64 / 16_000.0;
-
-            if rms(chunk) < 0.004 {
-                offset += CHUNK - STRIDE;
-                continue;
-            }
+        for window in windows {
+            let chunk = &samples[window.clone()];
+            let chunk_start_sec = window.start as f64 / SAMPLE_RATE as f64;
 
             let language = choose_language(&mut state, chunk, languages);
             let mut params = params.clone();
             params.set_language(Some(language));
             if let Err(e) = state.full(params, chunk) {
                 log::warn!("[stt:final] inference error: {e:?}");
-                offset += CHUNK - STRIDE;
                 continue;
             }
 
             let n = state.full_n_segments().unwrap_or(0);
             for i in 0..n {
                 let text = state.full_get_segment_text(i).unwrap_or_default();
-                let text = text.trim().to_string();
-                if text.is_empty() || is_noise(&text) { continue; }
+                let Some(text) = text::clean(&text) else { continue };
 
                 let t0 = state.full_get_segment_t0(i).unwrap_or(0) as f64 / 100.0;
                 let t1 = state.full_get_segment_t1(i).unwrap_or(0) as f64 / 100.0;
@@ -360,48 +385,11 @@ impl SttProcessor {
                     time_offset_sec + chunk_start_sec + t1,
                 ));
             }
-
-            if end == samples.len() { break; }
-            offset += CHUNK - STRIDE;
         }
 
-        Ok(results)
+        Ok(text::drop_echoes(results))
     }
 
-    pub fn add_sys_audio(&self, samples: &[f32]) {
-        let (tx, request) = {
-            let mut inner = self.0.lock().unwrap();
-            let tx = match inner.sys_thread.as_ref() {
-                Some(t) => t.tx.clone(),
-                None => return,
-            };
-            let sess = match inner.session.as_mut() {
-                Some(s) => s,
-                None => return,
-            };
-            sess.sys_elapsed_sec += samples.len() as f64 / SAMPLE_RATE as f64;
-            match sess.sys_buffer.push(samples) {
-                Some(utterance) => {
-                    let dur = utterance.len() as f64 / SAMPLE_RATE as f64;
-                    let start = (sess.sys_elapsed_sec - dur).max(0.0);
-                    let fp = audio_fingerprint(&utterance);
-                    (tx, Some(InferenceRequest {
-                        samples: utterance,
-                        start_sec: start,
-                        session_id: sess.session_id.clone(),
-                        audio_fp: fp,
-                    }))
-                }
-                None => return,
-            }
-        }; // mutex released
-
-        if let Some(req) = request {
-            if let Err(e) = tx.send(req) {
-                log::warn!("[stt:sys] inference channel closed: {e}");
-            }
-        }
-    }
 }
 
 fn inference_loop(
@@ -466,10 +454,7 @@ fn inference_loop(
             }
         }
 
-        let text = text.trim().to_string();
-        if text.is_empty() || is_noise(&text) {
-            continue;
-        }
+        let Some(text) = text::clean(&text) else { continue };
 
         let language = detect_language(&text).to_string();
         let duration_sec = req.samples.len() as f64 / SAMPLE_RATE as f64;
@@ -666,11 +651,6 @@ fn rms(samples: &[f32]) -> f32 {
     (sum_sq / samples.len() as f32).sqrt()
 }
 
-fn is_noise(text: &str) -> bool {
-    let t = text.trim();
-    if t.starts_with('[') || t.starts_with('(') { return true; }
-    t.chars().filter(|c| c.is_alphabetic()).count() < 3
-}
 
 fn available_threads() -> i32 {
     std::thread::available_parallelism()
@@ -682,6 +662,16 @@ fn available_threads() -> i32 {
 mod model_check {
     use super::*;
 
+    /// Samples of a 16 kHz mono 16-bit WAV file.
+    pub(super) fn read_wav(path: &Path) -> Vec<f32> {
+        let wav = std::fs::read(path).unwrap();
+        let Some(pos) = wav.windows(4).position(|w| w == b"data") else { return Vec::new() };
+        wav[pos + 8..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
+            .collect()
+    }
+
     /// Transcribes a real WAV with the installed Whisper model. Run with:
     /// `WHISPER_MODEL=<model.bin> WHISPER_WAV=<16 kHz mono 16-bit wav>
     ///  cargo test --lib -- --ignored installed_model_transcribes -- --nocapture`
@@ -689,13 +679,7 @@ mod model_check {
     #[ignore = "needs the downloaded Whisper model and a WAV file"]
     fn installed_model_transcribes() {
         let model = std::env::var("WHISPER_MODEL").expect("WHISPER_MODEL");
-        let wav = std::fs::read(std::env::var("WHISPER_WAV").expect("WHISPER_WAV")).unwrap();
-        // Find the "data" chunk; tools may add other chunks before it.
-        let pos = wav.windows(4).position(|w| w == b"data").expect("data chunk") + 8;
-        let samples: Vec<f32> = wav[pos..]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
-            .collect();
+        let samples = read_wav(Path::new(&std::env::var("WHISPER_WAV").expect("WHISPER_WAV")));
 
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("t.db")).unwrap();
@@ -715,6 +699,55 @@ mod model_check {
 }
 
 #[cfg(test)]
+mod model_compare {
+    use super::*;
+    use super::model_check::read_wav;
+    use std::time::Instant;
+
+    /// Runs the whole-recording pass with each model over each recording
+    /// folder (its microphone_*.wav files in order) and prints time and text:
+    /// `WHISPER_MODELS=<a.bin>,<b.bin> RECORDINGS=<dir>,<dir>
+    ///  cargo test --release --lib -- --ignored compare_final_pass_models --nocapture`
+    #[test]
+    #[ignore = "needs Whisper models and recorded audio"]
+    fn compare_final_pass_models() {
+        let list = |key: &str| -> Vec<String> {
+            std::env::var(key).expect(key).split(',').map(str::to_string).collect()
+        };
+        let languages: Vec<String> = SUPPORTED_LANGUAGES.iter().map(|c| c.to_string()).collect();
+        let recordings: Vec<(String, Vec<f32>)> = list("RECORDINGS")
+            .into_iter()
+            .map(|dir| {
+                let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap()
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("microphone_")))
+                    .collect();
+                files.sort();
+                (dir, files.iter().flat_map(|f| read_wav(f)).collect())
+            })
+            .collect();
+
+        for model in list("WHISPER_MODELS") {
+            let dir = tempfile::tempdir().unwrap();
+            let stt = SttProcessor::new();
+            stt.load_model(Path::new(&model), Database::open(&dir.path().join("t.db")).unwrap()).unwrap();
+            for (name, samples) in &recordings {
+                let started = Instant::now();
+                let lines = stt.transcribe_final(samples, 0.0, &languages).unwrap();
+                println!(
+                    "RESULT\t{}\t{}\t{:.0}s audio\t{:.1}s\n{}\n",
+                    Path::new(&model).file_name().unwrap().to_string_lossy(),
+                    Path::new(name).file_name().unwrap().to_string_lossy(),
+                    samples.len() as f64 / SAMPLE_RATE as f64,
+                    started.elapsed().as_secs_f64(),
+                    lines.iter().map(|(t, a, _)| format!("  [{a:5.1}] {t}")).collect::<Vec<_>>().join("\n"),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod language_tests {
     use super::{live_audio_ctx, parse_languages, StickyLanguage, SAMPLE_RATE};
 
@@ -724,7 +757,7 @@ mod language_tests {
 
     #[test]
     fn sizes_encoder_context_to_the_clip() {
-        let rate = SAMPLE_RATE as usize;
+        let rate = SAMPLE_RATE;
         assert_eq!(live_audio_ctx(rate), 256);
         assert_eq!(live_audio_ctx(rate * 8), 464);
         assert_eq!(live_audio_ctx(rate * 40), 1500);

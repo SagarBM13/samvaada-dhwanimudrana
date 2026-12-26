@@ -80,9 +80,19 @@ export interface NoteRecord {
   summary_md: string | null;
   provider: string;
   model_id: string | null;
+  /** Notes template id; null for topic headings. */
+  template: string | null;
+  /** Unix seconds of the user's last edit; null when never edited. */
+  edited_at: number | null;
   status: "pending" | "generating" | "complete" | "failed";
   error_detail: string | null;
   created_at: number;
+}
+
+export interface NoteTemplate {
+  id: string;
+  label: string;
+  headings: string[];
 }
 
 export interface JobRecord {
@@ -119,7 +129,30 @@ export interface SpeakerSnapshot {
   apps: Array<{ app: string; label_count: number; speakers: string[] }>;
 }
 
-export type NotesProvider = "local" | "groq" | "gemini";
+export type NotesProvider =
+  | "local"
+  | "groq"
+  | "gemini"
+  | "openai"
+  | "claude"
+  | "openrouter"
+  | "ollama"
+  | "custom";
+export type RemoteProvider = Exclude<NotesProvider, "local">;
+
+/** A provider other than the built-in model: its model, address and key. */
+export interface ProviderSettings {
+  id: RemoteProvider;
+  label: string;
+  model: string;
+  default_model: string;
+  base_url: string | null;
+  base_url_editable: boolean;
+  needs_key: boolean;
+  has_key: boolean;
+}
+
+export type LocalModelVariant = "standard" | "light";
 export type NotesChoice = NotesProvider | "skipped";
 
 export type LocalModelState =
@@ -135,7 +168,12 @@ export interface AiNotesSetup {
     server_bundled: boolean;
     model: LocalModelState;
     model_size_bytes: number;
+    variant: LocalModelVariant;
+    recommended: LocalModelVariant;
+    memory_bytes: number | null;
+    options: { variant: LocalModelVariant; size_bytes: number; installed: boolean }[];
   };
+  providers: ProviderSettings[];
 }
 
 export interface StartCaptureResult {

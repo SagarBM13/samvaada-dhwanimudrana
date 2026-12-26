@@ -7,6 +7,8 @@ import { useNubBridge } from "../nub/useNubBridge";
 import type { NubLine } from "../nub/bridge";
 import * as ipc from "../storage/ipc";
 import { speakerLabel, speakerOf } from "../meeting/format";
+import { exit } from "@tauri-apps/plugin-process";
+import { useTrayActions, useTrayStatus } from "../tray/useTray";
 
 const PILL_RECENT_LINES = 12;
 
@@ -14,6 +16,8 @@ type Recorder = ReturnType<typeof useRecordingSession> & {
   segments: ReturnType<typeof useTranscription>["segments"];
   /** True while this session is capturing or paused. */
   isLive: (sessionId: string) => boolean;
+  /** True while any meeting is capturing or paused. */
+  live: boolean;
   /** Starts a new note and recording; resolves to the new session id. */
   startNewNote: () => Promise<string | null>;
   stopWithStats: () => Promise<void>;
@@ -88,6 +92,22 @@ export function RecorderProvider({
     [stop, elapsed, chunkCount, segments.length],
   );
 
+  useTrayStatus(status);
+  useTrayActions({
+    start: () => {
+      if (!live) void startNewNote();
+    },
+    pause: () => void pause(),
+    resume: () => void resume(),
+    stop: () => void stopWithStats(),
+    quit: () => {
+      void (async () => {
+        if (live) await stopWithStats().catch((e) => console.error("[tray] stop before quit failed:", e));
+        await exit(0);
+      })();
+    },
+  });
+
   useNubBridge(
     {
       status,
@@ -109,6 +129,7 @@ export function RecorderProvider({
       sessionId,
       segments,
       isLive: (id: string) => live && id === sessionId,
+      live,
       startNewNote,
       stopWithStats,
     }),

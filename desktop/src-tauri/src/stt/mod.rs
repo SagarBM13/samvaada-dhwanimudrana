@@ -1,5 +1,6 @@
-pub mod buffer;
 pub mod processor;
+pub mod text;
+pub mod vad;
 
 pub use processor::SttProcessor;
 

@@ -64,7 +64,7 @@ fn schema_migrates_to_latest() {
             |r| r.get(0),
         ).expect("schema_version query")
     };
-    assert_eq!(version, 4, "schema should be at version 4");
+    assert_eq!(version, 5, "schema should be at version 5");
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn notes_insert_update_list() {
     let (db, _dir) = temp_db();
     insert_session(&db, &make_session("sess-notes")).unwrap();
 
-    let id = insert_note(&db, "sess-notes", "local").unwrap();
+    let id = insert_note(&db, "sess-notes", "local", None).unwrap();
 
     let pending = get_pending_note(&db, "sess-notes").unwrap();
     assert!(pending.is_some());
@@ -503,7 +503,7 @@ fn app_settings_set_replace_and_clear() {
 fn interrupted_running_job_is_requeued_with_its_note() {
     let (db, _dir) = temp_db();
     insert_session(&db, &make_session("sess-int")).unwrap();
-    let note_id = insert_note(&db, "sess-int", "local").unwrap();
+    let note_id = insert_note(&db, "sess-int", "local", Some("standup")).unwrap();
     insert_job(&db, "sess-int", "summarize").unwrap();
     let job = claim_next_job(&db).unwrap().expect("claimed");
     update_note_status(&db, note_id, "generating", None, None, None).unwrap();
@@ -522,4 +522,35 @@ fn interrupted_running_job_is_requeued_with_its_note() {
     // Completed jobs are untouched.
     complete_job(&db, again.id).unwrap();
     assert_eq!(requeue_interrupted_jobs(&db).unwrap(), 0);
+}
+
+// ── Recorded audio cleanup ────────────────────────────────────────────────────
+#[test]
+fn deleting_a_meeting_removes_its_audio_and_orphans_are_swept() {
+    use meeting_recorder_lib::storage::{remove_orphan_audio, session_audio_dir, sessions_dir};
+
+    let (db, _dir) = temp_db();
+    let kept = "11111111-1111-4111-8111-111111111111";
+    let deleted = "22222222-2222-4222-8222-222222222222";
+    let orphan = "33333333-3333-4333-8333-333333333333";
+    for id in [kept, deleted] {
+        insert_session(&db, &make_session(id)).unwrap();
+    }
+    for id in [kept, deleted, orphan] {
+        let dir = session_audio_dir(&db, id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("microphone_000000.wav"), vec![0u8; 1000]).unwrap();
+    }
+    let unrelated = sessions_dir(&db).join("notes-backup");
+    std::fs::create_dir_all(&unrelated).unwrap();
+
+    delete_session(&db, deleted).unwrap();
+    assert!(!session_audio_dir(&db, deleted).exists(), "audio goes with the meeting");
+
+    assert_eq!(remove_orphan_audio(&db).unwrap(), 1000);
+    assert!(!session_audio_dir(&db, orphan).exists(), "audio of a meeting that no longer exists is removed");
+    assert!(session_audio_dir(&db, kept).exists(), "audio of an existing meeting is kept");
+    assert!(unrelated.exists(), "folders not named like a meeting are left alone");
+
+    delete_session(&db, deleted).unwrap();
 }

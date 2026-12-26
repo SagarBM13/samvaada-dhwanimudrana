@@ -85,8 +85,12 @@ pub fn cmd_list_sessions(db: State<'_, Database>) -> Result<Vec<SessionRow>, Str
 #[tauri::command]
 pub fn cmd_delete_session(
     db: State<'_, Database>,
+    stt: State<'_, std::sync::Arc<crate::stt::SttProcessor>>,
     session_id: String,
 ) -> Result<(), String> {
+    if stt.holds_session(&session_id) {
+        return Err("This meeting is still recording. Stop the recording before deleting it.".into());
+    }
     storage::delete_session(&db, &session_id).map_err(|e| e.to_string())
 }
 

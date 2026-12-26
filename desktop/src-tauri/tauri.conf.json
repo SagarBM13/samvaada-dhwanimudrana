@@ -44,7 +44,11 @@
     ],
     "macOSPrivateApi": true,
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co https://api.groq.com https://generativelanguage.googleapis.com; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; worker-src blob: 'self'"
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/sessions/*/playback.wav"]
+      },
+    "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://huggingface.co https://cdn-lfs.huggingface.co https://api.groq.com https://generativelanguage.googleapis.com; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; media-src 'self' asset: http://asset.localhost; worker-src blob: 'self'"
     }
   },
   "bundle": {
@@ -78,7 +82,14 @@
       "rpm": {
         "depends": ["webkit2gtk4.1", "gtk3"]
       }
-    }
+    },
+    "createUpdaterArtifacts": true
   },
-  "plugins": {}
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGMjQwRUE5QTk5REUwQ0EKUldUSzRKMnBxUTRrMzUwdzVPdHV1QngwQzBjWEh4Q0p3dVpNWFJUeHMvdm1yRXBIV2dXT1pIS3IK",
+      "endpoints": ["https://github.com/SagarBM13/meeting-recorder/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
 }

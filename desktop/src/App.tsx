@@ -8,6 +8,9 @@ import { HomeScreen } from "./home/HomeScreen";
 import { MeetingScreen } from "./meeting/MeetingScreen";
 import { HomeIcon, SettingsIcon, Sidebar, SidebarIcon, SidebarItem, savedSidebarWidth } from "./layout/Sidebar";
 import { meetingTitle } from "./meeting/format";
+import { UpdateProvider, useAppUpdate } from "./update/UpdateProvider";
+import { useTrayActions } from "./tray/useTray";
+import { UpdateNotice } from "./update/UpdateNotice";
 import "./App.css";
 
 type Route = { name: "home" } | { name: "meeting"; id: string } | { name: "settings" };
@@ -28,13 +31,28 @@ export default function App() {
 
   return (
     <RecorderProvider onOpenNote={(id) => setRoute({ name: "meeting", id })}>
-      <Shell route={route} setRoute={setRoute} />
+      <WithUpdates>
+        <Shell route={route} setRoute={setRoute} />
+      </WithUpdates>
     </RecorderProvider>
   );
 }
 
+function WithUpdates({ children }: { children: React.ReactNode }) {
+  const { live } = useRecorder();
+  return <UpdateProvider recording={live}>{children}</UpdateProvider>;
+}
+
 function Shell({ route, setRoute }: { route: Route; setRoute: (r: Route) => void }) {
   const recorder = useRecorder();
+  const { checkNow } = useAppUpdate();
+  useTrayActions({
+    settings: () => setRoute({ name: "settings" }),
+    updates: () => {
+      setRoute({ name: "settings" });
+      void checkNow();
+    },
+  });
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(savedSidebarWidth);
   const [userOpen, setUserOpen] = useState(true);
@@ -105,6 +123,7 @@ function Shell({ route, setRoute }: { route: Route; setRoute: (r: Route) => void
           ))}
         </div>
         <div className="sidebar__footer">
+          <UpdateNotice />
           <SidebarItem
             icon={<SettingsIcon />}
             label="Settings"

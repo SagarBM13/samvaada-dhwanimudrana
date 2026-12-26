@@ -12,6 +12,8 @@ interface Props {
   paused: boolean;
   selfName: string | null;
   scroller: React.RefObject<HTMLDivElement | null>;
+  /** When set, clicking a line plays the recording from there. */
+  onSeek?: (sec: number) => void;
 }
 
 /**
@@ -19,7 +21,7 @@ interface Props {
  * reader is within 48px of it; jump pills appear once they scroll two
  * screens away from an edge.
  */
-export function TranscriptTab({ segments, startedAt, listening, paused, selfName, scroller }: Props) {
+export function TranscriptTab({ segments, startedAt, listening, paused, selfName, scroller, onSeek }: Props) {
   const groups = useMemo(() => groupTranscript(segments, startedAt), [segments, startedAt]);
   const slots = useMemo(
     () =>
@@ -90,9 +92,20 @@ export function TranscriptTab({ segments, startedAt, listening, paused, selfName
                       {speakerLabel(t.speaker, selfName)}
                     </div>
                   )}
-                  <div className={`t-bubble ${bubbleClass(t.speaker)}`} style={bubbleStyle(t.speaker, slots)}>
-                    <p dir="auto">{t.text}</p>
-                  </div>
+                  {onSeek ? (
+                    <button
+                      className={`t-bubble t-bubble--seek ${bubbleClass(t.speaker)}`}
+                      style={bubbleStyle(t.speaker, slots)}
+                      title="Play from here"
+                      onClick={() => onSeek(t.startSec)}
+                    >
+                      <p dir="auto">{t.text}</p>
+                    </button>
+                  ) : (
+                    <div className={`t-bubble ${bubbleClass(t.speaker)}`} style={bubbleStyle(t.speaker, slots)}>
+                      <p dir="auto">{t.text}</p>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

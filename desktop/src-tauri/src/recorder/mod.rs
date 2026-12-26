@@ -9,6 +9,8 @@
 //! passes it into the audio callback alongside the STT processor, so both receive
 //! every frame.
 
+pub mod import;
+pub mod playback;
 pub mod wav;
 
 use std::path::{Path, PathBuf};
@@ -19,7 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::{Database, AudioSegmentRow, insert_audio_segment, update_audio_segment_complete};
 
 /// 30-second segments at 16 kHz.
-const SEGMENT_SAMPLES: usize = 16_000 * 30;
+pub const SEGMENT_SAMPLES: usize = 16_000 * 30;
 
 // ── SegmentWriter ─────────────────────────────────────────────────────────────
 
@@ -81,7 +83,50 @@ impl SegmentWriter {
         if let Err(e) = inner.write_chunk(&remaining, db) {
             log::error!("[recorder:{}] flush write error: {e}", inner.source);
         }
+        if let Err(e) = inner.finish_current(db) {
+            log::error!("[recorder:{}] flush finish error: {e}", inner.source);
+        }
     }
+}
+
+/// Finishes segments a previous run left open (it stopped, crashed or was
+/// force-quit before closing them): repairs each file's header, records its
+/// length and checksum, and marks it complete so transcripts and playback
+/// include it. Segments with no audio are marked failed. Call at startup,
+/// before anything records. Returns how many segments were finished.
+pub fn finish_abandoned_segments(db: &Database) -> usize {
+    let open = match crate::storage::list_writing_segments(db) {
+        Ok(rows) => rows,
+        Err(e) => {
+            log::warn!("[recorder] could not list unfinished segments: {e}");
+            return 0;
+        }
+    };
+    let mut finished = 0;
+    for (id, file_path) in open {
+        let path = Path::new(&file_path);
+        let result = wav::repair_header(path).and_then(|samples| {
+            if samples == 0 {
+                return Ok(None);
+            }
+            Ok(Some((samples, sha256_file(path)?)))
+        });
+        let outcome = match result {
+            Ok(Some((samples, sha))) => {
+                finished += 1;
+                update_audio_segment_complete(db, id, samples as i64, samples as f64 / 16_000.0, &sha)
+            }
+            Ok(None) => crate::storage::mark_audio_segment_failed(db, id),
+            Err(e) => {
+                log::warn!("[recorder] unfinished segment {file_path} is unreadable: {e}");
+                crate::storage::mark_audio_segment_failed(db, id)
+            }
+        };
+        if let Err(e) = outcome {
+            log::warn!("[recorder] could not update segment {file_path}: {e}");
+        }
+    }
+    finished
 }
 
 impl SegmentWriterInner {
@@ -226,5 +271,79 @@ impl RecorderManager {
     /// Clone the system writer Arc (for use inside an AudioCallback closure).
     pub fn system_writer(&self) -> Option<Arc<SegmentWriter>> {
         self.inner.lock().unwrap().as_ref().map(|a| Arc::clone(&a.system))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{insert_session, list_audio_segments, SessionRow};
+
+    fn db_with_session(dir: &Path, id: &str) -> Database {
+        let db = Database::open(&dir.join("t.db")).unwrap();
+        insert_session(&db, &SessionRow {
+            session_id: id.into(),
+            status: "completed".into(),
+            started_at: 0,
+            ended_at: None,
+            has_meeting_audio: false,
+            duration_sec: None,
+            chunk_count: None,
+            live_segment_count: None,
+            title: None,
+            participants: vec![],
+        })
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn stopping_finishes_the_last_short_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "33333333-3333-4333-8333-333333333333";
+        let db = db_with_session(dir.path(), id);
+        let writer = SegmentWriter::new(id, "microphone", &crate::storage::sessions_dir(&db));
+        writer.push(&vec![0.1; SEGMENT_SAMPLES + 8_000], &db);
+        writer.flush(&db);
+
+        let segments = list_audio_segments(&db, id, "microphone").unwrap();
+        let summary: Vec<_> = segments.iter().map(|s| (s.status.as_str(), s.samples_count)).collect();
+        assert_eq!(summary, vec![("complete", SEGMENT_SAMPLES as i64), ("complete", 8_000)]);
+    }
+
+    #[test]
+    fn segments_left_open_by_an_earlier_run_are_finished_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "44444444-4444-4444-8444-444444444444";
+        let db = db_with_session(dir.path(), id);
+        let writer = SegmentWriter::new(id, "system_audio", &crate::storage::sessions_dir(&db));
+        writer.push(&vec![0.1; SEGMENT_SAMPLES + 4_000], &db);
+        {
+            let mut inner = writer.0.lock().unwrap();
+            let pending = std::mem::take(&mut inner.pending);
+            inner.write_chunk(&pending, &db).unwrap();
+            drop(inner.current.take());
+        }
+        let empty = crate::storage::session_audio_dir(&db, id).join("system_audio_000009.wav");
+        drop(wav::WavWriter::create(&empty).unwrap());
+        crate::storage::insert_audio_segment(&db, &AudioSegmentRow {
+            session_id: id.into(),
+            source: "system_audio".into(),
+            seq_num: 9,
+            file_path: empty.to_string_lossy().into(),
+            sha256: None,
+            samples_count: 0,
+            duration_sec: None,
+            status: "writing".into(),
+        })
+        .unwrap();
+
+        assert_eq!(finish_abandoned_segments(&db), 1);
+        let segments = list_audio_segments(&db, id, "system_audio").unwrap();
+        let summary: Vec<_> = segments.iter().map(|s| (s.seq_num, s.status.as_str(), s.samples_count)).collect();
+        assert_eq!(summary, vec![(0, "complete", SEGMENT_SAMPLES as i64), (1, "complete", 4_000), (9, "failed", 0)]);
+        let repaired = std::fs::read(&segments[1].file_path).unwrap();
+        assert_eq!(u32::from_le_bytes(repaired[40..44].try_into().unwrap()), 8_000, "header now gives the data length");
+        assert_eq!(finish_abandoned_segments(&db), 0, "nothing left to finish");
     }
 }

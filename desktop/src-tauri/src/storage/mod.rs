@@ -234,6 +234,19 @@ fn run_migrations(conn: &Connection) -> SqlResult<()> {
         migrate_v4_markdown_notes(conn)?;
     }
 
+    if version < 5 {
+        conn.execute_batch("
+            BEGIN;
+            -- Notes template the notes were written with; NULL = topic headings.
+            ALTER TABLE notes ADD COLUMN template TEXT;
+            -- When the user last edited the AI notes; NULL = never.
+            ALTER TABLE notes ADD COLUMN edited_at INTEGER;
+            DELETE FROM schema_version;
+            INSERT INTO schema_version (version) VALUES (5);
+            COMMIT;
+        ")?;
+    }
+
     Ok(())
 }
 
@@ -413,9 +426,80 @@ pub fn find_interrupted_session(db: &Database) -> SqlResult<Option<SessionRow>> 
 }
 
 pub fn delete_session(db: &Database, session_id: &str) -> SqlResult<()> {
-    let conn = db.lock().unwrap();
-    conn.execute("DELETE FROM sessions WHERE session_id = ?1", params![session_id])?;
+    {
+        let conn = db.lock().unwrap();
+        conn.execute("DELETE FROM sessions WHERE session_id = ?1", params![session_id])?;
+    }
+    let dir = session_audio_dir(db, session_id);
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("[storage] could not remove audio for deleted session {session_id}: {e}");
+        }
+    }
     Ok(())
+}
+
+/// Folder holding every session's recorded audio, one subfolder per session.
+pub fn sessions_dir(db: &Database) -> PathBuf {
+    db.app_data_dir().join("sessions")
+}
+
+/// Folder holding one session's recorded audio.
+pub fn session_audio_dir(db: &Database, session_id: &str) -> PathBuf {
+    sessions_dir(db).join(session_id)
+}
+
+/// Removes audio folders whose session no longer exists (deleted before audio
+/// was removed with it, or a delete that could not remove the folder).
+/// Only folders named like a session id are touched. Returns bytes freed.
+pub fn remove_orphan_audio(db: &Database) -> SqlResult<u64> {
+    let known: std::collections::HashSet<String> = {
+        let conn = db.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT session_id FROM sessions")?;
+        let ids = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<SqlResult<_>>()?;
+        ids
+    };
+    let Ok(entries) = std::fs::read_dir(sessions_dir(db)) else { return Ok(0) };
+    let mut freed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !is_dir || !looks_like_session_id(&name) || known.contains(&name) {
+            continue;
+        }
+        let size = dir_bytes(&entry.path());
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => {
+                log::info!("[storage] removed audio of deleted session {name}");
+                freed += size;
+            }
+            Err(e) => log::warn!("[storage] could not remove orphaned audio {name}: {e}"),
+        }
+    }
+    Ok(freed)
+}
+
+fn looks_like_session_id(name: &str) -> bool {
+    name.len() == 36
+        && name.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                })
+                .sum()
+        })
+        .unwrap_or(0)
 }
 
 fn map_session_row(row: &rusqlite::Row<'_>) -> SqlResult<SessionRow> {
@@ -708,6 +792,20 @@ pub fn insert_audio_segment(db: &Database, seg: &AudioSegmentRow) -> SqlResult<i
     Ok(conn.last_insert_rowid())
 }
 
+/// Segments still marked as being written: `(id, file_path)`.
+pub fn list_writing_segments(db: &Database) -> SqlResult<Vec<(i64, String)>> {
+    let conn = db.lock().unwrap();
+    let mut stmt = conn.prepare("SELECT id, file_path FROM audio_segments WHERE status = 'writing'")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+pub fn mark_audio_segment_failed(db: &Database, id: i64) -> SqlResult<()> {
+    let conn = db.lock().unwrap();
+    conn.execute("UPDATE audio_segments SET status = 'failed' WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
 /// Mark a segment complete with final sample count, duration, and SHA-256.
 pub fn update_audio_segment_complete(
     db: &Database,
@@ -943,16 +1041,18 @@ pub struct NoteRow {
     pub summary_md: Option<String>,
     pub provider: String,
     pub model_id: Option<String>,
+    pub template: Option<String>,
+    pub edited_at: Option<i64>,
     pub status: String,
     pub error_detail: Option<String>,
     pub created_at: i64,
 }
 
-pub fn insert_note(db: &Database, session_id: &str, provider: &str) -> SqlResult<i64> {
+pub fn insert_note(db: &Database, session_id: &str, provider: &str, template: Option<&str>) -> SqlResult<i64> {
     let conn = db.lock().unwrap();
     conn.execute(
-        "INSERT INTO notes (session_id, provider, status) VALUES (?1, ?2, 'pending')",
-        params![session_id, provider],
+        "INSERT INTO notes (session_id, provider, template, status) VALUES (?1, ?2, ?3, 'pending')",
+        params![session_id, provider, template],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -980,7 +1080,7 @@ pub fn update_note_status(
 pub fn list_notes(db: &Database, session_id: &str) -> SqlResult<Vec<NoteRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at
+        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at, template, edited_at
          FROM notes WHERE session_id = ?1 ORDER BY created_at DESC",
     )?;
     let rows = stmt.query_map(params![session_id], map_note_row)?;
@@ -991,7 +1091,7 @@ pub fn list_notes(db: &Database, session_id: &str) -> SqlResult<Vec<NoteRow>> {
 pub fn get_pending_note(db: &Database, session_id: &str) -> SqlResult<Option<NoteRow>> {
     let conn = db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at
+        "SELECT id, session_id, summary_md, provider, model_id, status, error_detail, created_at, template, edited_at
          FROM notes WHERE session_id = ?1 AND status IN ('pending', 'generating')
          ORDER BY created_at ASC LIMIT 1",
     )?;
@@ -1009,7 +1109,20 @@ fn map_note_row(r: &rusqlite::Row<'_>) -> SqlResult<NoteRow> {
         status:       r.get(5)?,
         error_detail: r.get(6)?,
         created_at:   r.get(7)?,
+        template:     r.get(8)?,
+        edited_at:    r.get(9)?,
     })
+}
+
+/// Replaces the text of finished notes with the user's edit. Returns false
+/// when no finished notes with this id exist.
+pub fn update_note_text(db: &Database, id: i64, summary_md: &str) -> SqlResult<bool> {
+    let conn = db.lock().unwrap();
+    let changed = conn.execute(
+        "UPDATE notes SET summary_md = ?1, edited_at = unixepoch() WHERE id = ?2 AND status = 'complete'",
+        params![summary_md, id],
+    )?;
+    Ok(changed == 1)
 }
 
 // ── User's own notes (schema v4) ──────────────────────────────────────────────

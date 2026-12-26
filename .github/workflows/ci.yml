@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-22.04]
 
     defaults:
       run:
@@ -72,6 +72,14 @@ jobs:
         run: |
           # Xcode command-line tools are pre-installed on GitHub runners
           echo "macOS deps satisfied by runner image"
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libclang-dev pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libasound2-dev libdbus-1-dev patchelf file
 
       # Windows: install MSVC build tools (pre-installed on windows-latest)
       - name: Install Windows deps
@@ -106,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-22.04]
 
     defaults:
       run:
@@ -133,6 +141,14 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libclang-dev pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libasound2-dev libdbus-1-dev patchelf file
 
       # Tauri only checks that the local-AI sidecar file exists; nothing here
       # runs it. A placeholder skips the slow llama.cpp build. The real

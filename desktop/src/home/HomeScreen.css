@@ -197,3 +197,13 @@
     animation: none;
   }
 }
+
+.home__import {
+  margin-left: auto;
+}
+
+.home__error {
+  margin: 8px 8px 0;
+  font-size: 13px;
+  color: var(--ink-danger);
+}

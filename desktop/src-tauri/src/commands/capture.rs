@@ -6,7 +6,25 @@ use crate::audio::level::LevelMeter;
 use crate::recorder::RecorderManager;
 use crate::speakers::SpeakerTracker;
 use crate::stt::SttProcessor;
-use crate::storage::{Database, insert_job};
+use crate::storage::{Database, get_setting, insert_job, set_setting};
+
+/// Setting holding the microphone chosen in Settings (its device name); unset means the system default.
+const MICROPHONE_KEY: &str = "audio.microphone";
+
+fn saved_microphone(db: &Database) -> Option<String> {
+    get_setting(db, MICROPHONE_KEY).ok().flatten().filter(|name| !name.trim().is_empty())
+}
+
+#[tauri::command]
+pub fn cmd_get_microphone(db: State<'_, Database>) -> Option<String> {
+    saved_microphone(&db)
+}
+
+#[tauri::command]
+pub fn cmd_set_microphone(db: State<'_, Database>, name: Option<String>) -> Result<(), String> {
+    let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    set_setting(&db, MICROPHONE_KEY, name.as_deref()).map_err(|e| e.to_string())
+}
 
 #[derive(Debug, Serialize)]
 pub struct CaptureStatusResponse {
@@ -82,7 +100,7 @@ fn start_capture(
     stt_arc.start_session(input.session_id.clone());
 
     // Start durable segment writers for this session.
-    let sessions_dir = db_sessions_dir(db);
+    let sessions_dir = crate::storage::sessions_dir(db);
     recorder.start_session(&input.session_id, &sessions_dir);
 
     // ── Mic callback: tee → segment writer + STT ─────────────────────────────
@@ -100,11 +118,17 @@ fn start_capture(
         stt_mic.add_mic_audio(&samples);
     });
 
-    let mic_result = manager
-        .mic
-        .lock()
-        .unwrap()
-        .start(input.mic_device_id.as_deref(), mic_cb);
+    let chosen_mic = input.mic_device_id.clone().or_else(|| saved_microphone(db));
+    let mic_result = {
+        let mut mic = manager.mic.lock().unwrap();
+        match mic.start(chosen_mic.as_deref(), Arc::clone(&mic_cb)) {
+            Err(e) if chosen_mic.is_some() => {
+                log::warn!("[capture] chosen microphone unavailable ({e}); using the system default");
+                mic.start(None, mic_cb)
+            }
+            result => result,
+        }
+    };
 
     let (mic_started, mic_error) = match mic_result {
         Ok(()) => (true, None),
@@ -226,10 +250,6 @@ pub fn cmd_get_capture_status(manager: State<'_, AudioCaptureManager>) -> Captur
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Returns the sessions directory path derived from the DB file location.
-fn db_sessions_dir(db: &Database) -> std::path::PathBuf {
-    db.app_data_dir().join("sessions")
-}
-
 /// Wraps the Database in an Arc-like clone for use inside closures.
 /// Database itself is `Arc<Mutex<Connection>>` underneath, so this is cheap.
 fn db_arc(db: &Database) -> Database {
