@@ -1,4 +1,4 @@
-# SAMVIO · ಸಂವಾದ
+# SAMVIO
 
 **AI Meeting Recorder** — *Every conversation has value.*
 
