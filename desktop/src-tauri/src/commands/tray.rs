@@ -2,6 +2,7 @@
 //! Menu choices are forwarded to the main window, which owns the recording.
 
 use serde::Deserialize;
+#[cfg(any(target_os = "macos", test))]
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;

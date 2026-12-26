@@ -31,15 +31,22 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    # Signing is optional: without an Apple certificate the Mac app is built
+    # ad-hoc signed (people right-click → Open the first time); without the
+    # updater key no auto-update files are made.
+    env:
+      HAS_APPLE_CERT:  ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+
     defaults:
       run:
         working-directory: desktop
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # ── Node ──────────────────────────────────────────────────────────────
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -79,11 +86,15 @@ jobs:
 
       # ── macOS: import signing certificate + set up notarisation ───────────
       - name: Import Apple certificate
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
         env:
           APPLE_CERTIFICATE:          ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD:          ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_SIGNING_IDENTITY:     ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID:                   ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD:             ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID:              ${{ secrets.APPLE_TEAM_ID }}
         run: |
           # Decode the base64 certificate and import into a temporary keychain
           CERT_PATH=$RUNNER_TEMP/apple_cert.p12
@@ -98,17 +109,30 @@ jobs:
             -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
+          # Signing and notarisation settings for the build step.
+          {
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+            echo "APPLE_ID=$APPLE_ID"
+            echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Unsigned Mac build (no Apple certificate)
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT != 'true'
+        run: echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+
+      - name: Skip auto-update files (no updater signing key)
+        if: env.HAS_UPDATER_KEY != 'true'
+        shell: bash
+        run: |
+          jq '.bundle.createUpdaterArtifacts = false' src-tauri/tauri.conf.json > tauri.conf.tmp
+          mv tauri.conf.tmp src-tauri/tauri.conf.json
+
       # ── Build ──────────────────────────────────────────────────────────────
-      - name: Build and sign
+      - name: Build
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN:               ${{ secrets.GITHUB_TOKEN }}
-          # macOS code signing
-          APPLE_SIGNING_IDENTITY:     ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # macOS notarisation (xcrun notarytool)
-          APPLE_ID:                   ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD:             ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID:              ${{ secrets.APPLE_TEAM_ID }}
           # Tauri updater signing key (optional — enables auto-update)
           TAURI_SIGNING_PRIVATE_KEY:          ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -122,6 +146,6 @@ jobs:
 
       # ── macOS: clean up temporary keychain ────────────────────────────────
       - name: Remove temporary keychain
-        if: runner.os == 'macOS' && always()
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true' && always()
         run: |
           security delete-keychain $RUNNER_TEMP/app-signing.keychain-db || true
