@@ -75,7 +75,7 @@ block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # WASAPI loopback via windows-rs
-windows = { version = "0.58", features = [
+windows = { version = "0.62", features = [
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_System_Com",
