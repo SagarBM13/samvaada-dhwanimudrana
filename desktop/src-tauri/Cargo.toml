@@ -50,7 +50,7 @@ cpal = "0.15"
 whisper-rs = "0.14"
 
 # Decoding imported audio files (MP3, AAC/M4A, WAV, FLAC, Ogg Vorbis, ALAC)
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "wav", "pcm", "vorbis", "ogg", "alac", "caf"] }
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "wav", "pcm", "vorbis", "ogg", "alac", "caf"] }
 
 # HTTP client for model download
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking", "json"] }
