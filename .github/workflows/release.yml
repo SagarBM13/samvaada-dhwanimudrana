@@ -138,8 +138,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName:       ${{ github.ref_name }}
-          releaseName:   'Meeting Recorder ${{ github.ref_name }}'
-          releaseBody:   'See CHANGELOG for details.'
+          releaseName:   'SAMVIO ${{ github.ref_name }}'
+          releaseBody:   'Release notes are added when the release is published.'
           releaseDraft:  true          # stays draft until manually published
           prerelease:    false
           args:          ${{ matrix.args }}

@@ -1,4 +1,4 @@
-# Beta Release Checklist — Meeting Recorder v0.1
+# Beta Release Checklist — SAMVIO v0.1
 
 ## 1. Automated gates (CI must be green)
 
@@ -72,7 +72,7 @@ Run on each target machine before releasing.
 - [ ] App can be dragged to `/Applications`
 - [ ] Gatekeeper: app opens without "unknown developer" warning (requires notarisation)
 - [ ] First-launch: permission dialogs appear in correct order
-- [ ] App data dir created at `~/Library/Application Support/com.napses.meeting-recorder/`
+- [ ] App data dir created at `~/Library/Application Support/com.samvio.app/`
 - [ ] Uninstall: drag app to Trash, verify no orphan processes
 - [ ] After uninstall: app data dir still present (user data preserved — intentional)
 
@@ -80,7 +80,7 @@ Run on each target machine before releasing.
 
 - [ ] Installer runs without UAC elevation error
 - [ ] Shortcut created in Start Menu and Desktop
-- [ ] App data dir created at `%APPDATA%\com.napses.meeting-recorder\`
+- [ ] App data dir created at `%APPDATA%\com.samvio.app\`
 - [ ] Uninstall via Add/Remove Programs removes all app files
 - [ ] After uninstall: app data dir still present (user data preserved — intentional)
 

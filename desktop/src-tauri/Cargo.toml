@@ -2,7 +2,7 @@
 name = "meeting-recorder"
 version = "0.1.0"
 description = "Cross-platform desktop meeting recorder with local STT"
-authors = ["Napses"]
+authors = ["SAMVIO contributors"]
 edition = "2021"
 rust-version = "1.77"
 

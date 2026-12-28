@@ -16,7 +16,7 @@ function platformSteps(platform: Props["platform"]): React.ReactNode {
           Click <strong>Open Settings</strong> below
         </li>
         <li>
-          Find <strong>Meeting Recorder</strong> in the list
+          Find <strong>SAMVIO</strong> in the list
         </li>
         <li>
           Toggle it <strong>ON</strong>

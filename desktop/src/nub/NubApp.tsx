@@ -103,8 +103,8 @@ export function NubApp() {
         <button
           className="nub-icon-btn nub-bars-btn"
           onClick={() => void focusMainWindow()}
-          title="Open Meeting Recorder"
-          aria-label="Open Meeting Recorder"
+          title="Open SAMVIO"
+          aria-label="Open SAMVIO"
         >
           <AudioBars paused={paused} compact />
         </button>

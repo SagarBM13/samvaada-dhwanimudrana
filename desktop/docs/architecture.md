@@ -1,4 +1,4 @@
-# Architecture — Meeting Recorder Desktop
+# Architecture — SAMVIO Desktop
 
 ## Overview
 
@@ -115,7 +115,7 @@ Microphone capture uses `cpal` (all platforms). System audio capture is implemen
 
 ## Data privacy
 
-- All audio and transcripts stored locally in `$APPDATA/meeting-recorder/`
+- All audio and transcripts stored locally in `$APPDATA/`
 - No audio, transcripts, or metadata sent to any external service
 - The only network call is the one-time model download from HuggingFace CDN
 - Recordings can be exported and deleted from the History screen

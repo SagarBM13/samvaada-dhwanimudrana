@@ -245,7 +245,7 @@ impl RecorderManager {
     }
 
     /// Start writers for a new session. `sessions_dir` is the parent directory
-    /// for all sessions (e.g. `$APPDATA/meeting-recorder/sessions/`).
+    /// for all sessions (e.g. `$APPDATA/sessions/`).
     pub fn start_session(&self, session_id: &str, sessions_dir: &Path) {
         let mic = Arc::new(SegmentWriter::new(session_id, "microphone", sessions_dir));
         let system = Arc::new(SegmentWriter::new(session_id, "system_audio", sessions_dir));

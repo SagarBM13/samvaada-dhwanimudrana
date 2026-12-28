@@ -1,4 +1,4 @@
-# Setup Guide — Meeting Recorder Desktop
+# Setup Guide — SAMVIO Desktop
 
 ## Prerequisites
 
@@ -67,7 +67,7 @@ npm run tauri:build
 ```
 
 Output:
-- macOS: `src-tauri/target/release/bundle/macos/Meeting Recorder.app`
+- macOS: `src-tauri/target/release/bundle/macos/SAMVIO.app`
   and `.dmg`
 - Linux: `.deb`, `.rpm`, and `.AppImage` in `src-tauri/target/release/bundle/`
 - Windows: `.msi` and `.exe` in `src-tauri/target/release/bundle/`

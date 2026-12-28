@@ -140,7 +140,7 @@ export function SetupGate({ onComplete }: Props) {
     <div className="setup-gate">
       <div className="setup-header">
         <span className="setup-logo">🎙</span>
-        <h1 className="setup-title">Meeting Recorder</h1>
+        <h1 className="setup-title">SAMVIO</h1>
         <p className="setup-subtitle">
           Complete setup before your first recording
         </p>

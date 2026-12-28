@@ -1,4 +1,4 @@
-# Release Plan — Meeting Recorder Desktop
+# Release Plan — SAMVIO Desktop
 
 ## Status — 2026-12-06
 
@@ -47,7 +47,7 @@ Biggest risks: Windows system-audio quality under WASAPI loopback, local LLM inf
 
 ### Must-have (ship gate)
 
-1. **Durable recording.** Rust writes mic and system audio to rolling 30-second WAV segment files under `$APPDATA/meeting-recorder/sessions/<id>/`. A manifest row in `audio_segments` is inserted per segment with an `fsync` guarantee. No audio passes through the frontend. Any segment written before a crash survives it.
+1. **Durable recording.** Rust writes mic and system audio to rolling 30-second WAV segment files under `$APPDATA/sessions/<id>/`. A manifest row in `audio_segments` is inserted per segment with an `fsync` guarantee. No audio passes through the frontend. Any segment written before a crash survives it.
 
 2. **Crash recovery.** On restart, an interrupted session can be finalised: its on-disk segments are present, so the transcript can be completed from them without losing audio.
 

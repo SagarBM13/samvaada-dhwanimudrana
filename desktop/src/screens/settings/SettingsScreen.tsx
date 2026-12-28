@@ -225,7 +225,7 @@ function UpdatesSection() {
   return (
     <section className="settings-section">
       <h3 className="settings-section-title">App updates</h3>
-      <p className="settings-desc">Meeting Recorder {version && `version ${version}`}</p>
+      <p className="settings-desc">SAMVIO {version && `version ${version}`}</p>
       {status && <p className="settings-desc">{status}</p>}
       <div className="settings-actions">
         {phase.kind === "available" ? (

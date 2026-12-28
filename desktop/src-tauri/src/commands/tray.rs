@@ -38,7 +38,7 @@ mod action {
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&build_menu(app, TrayStatus::Idle)?)
-        .tooltip("Meeting Recorder")
+        .tooltip("SAMVIO")
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| handle(app, event.id.as_ref()));
     with_icon(builder, app).build(app)?;
@@ -52,9 +52,9 @@ pub fn cmd_set_tray_status(app: AppHandle, status: TrayStatus) -> Result<(), Str
     let menu = build_menu(&app, status).map_err(|e| e.to_string())?;
     tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
     let tooltip = match status {
-        TrayStatus::Idle => "Meeting Recorder",
-        TrayStatus::Recording => "Meeting Recorder: recording",
-        TrayStatus::Paused => "Meeting Recorder: paused",
+        TrayStatus::Idle => "SAMVIO",
+        TrayStatus::Recording => "SAMVIO: recording",
+        TrayStatus::Paused => "SAMVIO: paused",
     };
     tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())
 }
@@ -81,11 +81,11 @@ fn build_menu(app: &AppHandle, status: TrayStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(control)?;
     }
     menu.append(&separator()?)?;
-    menu.append(&item(action::OPEN, "Open Meeting Recorder")?)?;
+    menu.append(&item(action::OPEN, "Open SAMVIO")?)?;
     menu.append(&item(action::SETTINGS, "Settings…")?)?;
     menu.append(&item(action::UPDATES, "Check for updates…")?)?;
     menu.append(&separator()?)?;
-    menu.append(&item(action::QUIT, "Quit Meeting Recorder")?)?;
+    menu.append(&item(action::QUIT, "Quit SAMVIO")?)?;
     Ok(menu)
 }
 
