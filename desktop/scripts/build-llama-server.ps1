@@ -19,7 +19,8 @@ if ((Test-Path $Out) -and ((Get-Content "$Out.tag" -ErrorAction SilentlyContinue
   exit 0
 }
 
-if (-not (Test-Path $Src)) {
+if (-not (Test-Path (Join-Path $Src "CMakeLists.txt"))) {
+  if (Test-Path $Src) { Remove-Item -Recurse -Force $Src }
   git clone --depth 1 --branch $LlamaCppTag https://github.com/ggml-org/llama.cpp $Src
 }
 

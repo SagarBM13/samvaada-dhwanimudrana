@@ -34,7 +34,8 @@ if [[ -x "$OUT" && "$(cat "$OUT.tag" 2>/dev/null)" == "$LLAMA_CPP_TAG" ]]; then
   exit 0
 fi
 
-if [[ ! -d "$SRC" ]]; then
+if [[ ! -f "$SRC/CMakeLists.txt" ]]; then
+  rm -rf "$SRC"
   git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp "$SRC"
 fi
 
