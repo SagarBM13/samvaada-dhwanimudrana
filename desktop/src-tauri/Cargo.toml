@@ -47,7 +47,7 @@ env_logger = "0.11"
 cpal = "0.15"
 
 # Local Whisper STT (wraps whisper.cpp, Metal-accelerated on macOS)
-whisper-rs = "0.14"
+whisper-rs = "0.16"
 
 # Decoding imported audio files (MP3, AAC/M4A, WAV, FLAC, Ogg Vorbis, ALAC)
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "wav", "pcm", "vorbis", "ogg", "alac", "caf"] }
