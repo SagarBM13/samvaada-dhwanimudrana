@@ -37,14 +37,14 @@ impl AudioAdapter for MicrophoneAdapter {
         let host = cpal::default_host();
         let default_name = host
             .default_input_device()
-            .and_then(|d| d.name().ok())
+            .and_then(|d| device_name(&d))
             .unwrap_or_default();
 
         host.input_devices()
             .map(|devices| {
                 devices
                     .filter_map(|d| {
-                        d.name().ok().map(|name| AudioDevice {
+                        device_name(&d).map(|name| AudioDevice {
                             is_default: name == default_name,
                             id: name.clone(),
                             name,
@@ -65,7 +65,7 @@ impl AudioAdapter for MicrophoneAdapter {
         let device = if let Some(id) = device_id {
             host.input_devices()
                 .map_err(|e| e.to_string())?
-                .find(|d| d.name().ok().as_deref() == Some(id))
+                .find(|d| device_name(d).as_deref() == Some(id))
                 .ok_or_else(|| format!("Device not found: {id}"))?
         } else {
             host.default_input_device()
@@ -76,7 +76,7 @@ impl AudioAdapter for MicrophoneAdapter {
             .default_input_config()
             .map_err(|e| e.to_string())?;
 
-        let sample_rate = config.sample_rate().0;
+        let sample_rate = config.sample_rate();
         let channels = config.channels() as usize;
         let sample_fmt = config.sample_format();
         let stream_config = config.config();
@@ -96,7 +96,7 @@ impl AudioAdapter for MicrophoneAdapter {
                     SampleFormat::F32 => {
                         let cb = callback.clone();
                         device.build_input_stream(
-                            &stream_config,
+                            stream_config,
                             move |data: &[f32], _| {
                                 let resampled = mix_and_resample_f32(data, channels, resample_ratio);
                                 if !resampled.is_empty() {
@@ -110,7 +110,7 @@ impl AudioAdapter for MicrophoneAdapter {
                     SampleFormat::I16 => {
                         let cb = callback.clone();
                         device.build_input_stream(
-                            &stream_config,
+                            stream_config,
                             move |data: &[i16], _| {
                                 let floats: Vec<f32> = data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
                                 let resampled = mix_and_resample_f32(&floats, channels, resample_ratio);
@@ -125,7 +125,7 @@ impl AudioAdapter for MicrophoneAdapter {
                     SampleFormat::U16 => {
                         let cb = callback.clone();
                         device.build_input_stream(
-                            &stream_config,
+                            stream_config,
                             move |data: &[u16], _| {
                                 let floats: Vec<f32> = data.iter().map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0).collect();
                                 let resampled = mix_and_resample_f32(&floats, channels, resample_ratio);
@@ -240,4 +240,8 @@ fn mix_and_resample_f32(data: &[f32], channels: usize, ratio: f64) -> Vec<f32> {
             mono.get(src).copied().unwrap_or(0.0)
         })
         .collect()
+}
+
+fn device_name(device: &cpal::Device) -> Option<String> {
+    device.description().ok().map(|d| d.name().to_string())
 }

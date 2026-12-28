@@ -223,7 +223,7 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
     let bytes = std::fs::read(path)?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(crate::download::lower_hex(&hasher.finalize()))
 }
 
 // ── RecorderManager ───────────────────────────────────────────────────────────

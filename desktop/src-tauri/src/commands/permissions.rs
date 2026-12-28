@@ -247,21 +247,21 @@ async fn request_macos_mic_permission() -> MicPermissionStatus {
                 // We don't care about the result — just that the attempt was made.
                 let _stream = match config.sample_format() {
                     SampleFormat::F32 => device.build_input_stream(
-                        &config.into(),
+                        config.config(),
                         |_: &[f32], _: &cpal::InputCallbackInfo| {},
-                        |_: cpal::StreamError| {},
+                        |_: cpal::Error| {},
                         None,
                     ),
                     SampleFormat::I16 => device.build_input_stream(
-                        &config.into(),
+                        config.config(),
                         |_: &[i16], _: &cpal::InputCallbackInfo| {},
-                        |_: cpal::StreamError| {},
+                        |_: cpal::Error| {},
                         None,
                     ),
                     _ => device.build_input_stream(
-                        &config.into(),
+                        config.config(),
                         |_: &[f32], _: &cpal::InputCallbackInfo| {},
-                        |_: cpal::StreamError| {},
+                        |_: cpal::Error| {},
                         None,
                     ),
                 };
