@@ -3,12 +3,25 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   padding: 32px 24px;
   gap: 24px;
-  background: var(--bg);
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Children keep their natural height so the page scrolls instead of
+   squashing (and clipping) cards when it is taller than the window. The auto
+   margins centre the content vertically when it does fit. */
+.setup-gate > * {
+  flex-shrink: 0;
+}
+
+.setup-gate > :first-child {
+  margin-top: auto;
+}
+
+.setup-gate > :last-child {
+  margin-bottom: auto;
 }
 
 /* ── Header ──────────────────────────────────────────────── */
@@ -18,17 +31,27 @@
 }
 
 .setup-logo {
-  font-size: 36px;
+  font-size: 30px;
   line-height: 1;
-  display: block;
-  margin-bottom: 12px;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 14px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gradient);
+  box-shadow: var(--shadow-float);
 }
 
 .setup-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: 24px;
+  font-weight: 800;
   margin-bottom: 6px;
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .setup-subtitle {
@@ -40,11 +63,12 @@
 
 .setup-card {
   width: 100%;
-  max-width: 500px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  max-width: 520px;
+  background: var(--surface-raised);
+  border: 0.5px solid var(--border);
+  border-radius: 16px;
   overflow: hidden;
+  box-shadow: 0 8px 30px rgba(71, 67, 42, 0.1), 0 1px 2px rgba(71, 67, 42, 0.06);
 }
 
 .setup-divider {
@@ -152,7 +176,7 @@
 
 .setup-progress-bar {
   height: 100%;
-  background: var(--accent);
+  background: var(--gradient);
   border-radius: 2px;
   transition: width 0.3s ease;
   min-width: 4px;
@@ -197,19 +221,22 @@
 
 .setup-continue-btn {
   width: 100%;
-  max-width: 500px;
-  padding: 13px 24px;
-  border-radius: 10px;
-  font-size: 14px;
+  max-width: 520px;
+  padding: 14px 24px;
+  border-radius: 9999px;
+  font-size: 15px;
   font-weight: 600;
-  background: var(--accent);
-  color: #fff;
-  transition: background 0.15s, opacity 0.15s;
+  background: var(--fill-primary);
+  color: var(--neutral-50);
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    background var(--dur-fast) var(--ease-out-expo),
+    opacity var(--dur-base);
   letter-spacing: 0.01em;
 }
 
 .setup-continue-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--fill-primary-hover);
 }
 
 .setup-continue-btn:disabled {
@@ -242,4 +269,15 @@
 
 .setup-progress-bar.indeterminate {
   animation: progress-slide 1.4s ease-in-out infinite;
+}
+
+.setup-ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.setup-ai-card > .setup-row-title {
+  font-size: 14px;
 }

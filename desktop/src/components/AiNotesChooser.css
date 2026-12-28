@@ -1,0 +1,239 @@
+.ai-chooser {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-chooser-error {
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.ai-option {
+  --option-color: var(--accent);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--option-color);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.ai-option.local  { --option-color: var(--success); }
+.ai-option.groq   { --option-color: var(--orange); }
+.ai-option.gemini { --option-color: var(--sky); }
+
+.ai-option.chosen {
+  border-color: var(--option-color);
+  box-shadow: 0 0 0 1px var(--option-color), var(--shadow-float);
+}
+
+.ai-option .ai-option-title {
+  color: var(--option-color);
+}
+
+.ai-option-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-option-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.ai-option-tag {
+  font-size: 11px;
+  color: var(--success);
+}
+
+.ai-option-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ai-option-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 4px 0 10px;
+  line-height: 1.5;
+}
+
+.ai-option-done {
+  font-size: 13px;
+  color: var(--success);
+  font-weight: 600;
+}
+
+.ai-btn {
+  background: var(--fill-primary);
+  color: var(--neutral-50);
+  font-weight: 600;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ai-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.ai-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ai-key-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-key-input {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.ai-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-progress {
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.ai-progress-bar {
+  height: 100%;
+  background: var(--gradient);
+  transition: width 0.3s ease;
+}
+
+.ai-progress-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ai-skip {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: flex-start;
+  padding: 0;
+}
+
+.ai-option.openai     { --option-color: var(--ink-primary); }
+.ai-option.claude     { --option-color: var(--orange); }
+.ai-option.openrouter { --option-color: var(--violet); }
+.ai-option.ollama     { --option-color: var(--success); }
+.ai-option.custom     { --option-color: var(--ink-secondary); }
+
+.ai-variants {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: -4px 0 10px;
+}
+
+.ai-variant {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink-secondary);
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ai-variant.is-on {
+  border-color: var(--option-color);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ai-variant:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ai-variant__note {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.ai-model-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  margin: -4px 0 10px;
+  overflow-wrap: anywhere;
+}
+
+.ai-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--ink-accent);
+  cursor: pointer;
+}
+
+.ai-link:hover {
+  text-decoration: underline;
+}
+
+.ai-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ai-config__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-more {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

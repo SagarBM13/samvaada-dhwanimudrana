@@ -6,6 +6,9 @@ use crate::storage::{self, Database, SessionRow};
 pub struct CreateSessionInput {
     pub session_id: String,
     pub has_meeting_audio: bool,
+    /// Meeting name entered when starting; blank means unnamed.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[tauri::command]
@@ -22,6 +25,8 @@ pub fn cmd_create_session(
         duration_sec: None,
         chunk_count: None,
         live_segment_count: None,
+        title: input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        participants: Vec::new(),
     };
     storage::insert_session(&db, &row).map_err(|e| e.to_string())
 }
@@ -80,8 +85,12 @@ pub fn cmd_list_sessions(db: State<'_, Database>) -> Result<Vec<SessionRow>, Str
 #[tauri::command]
 pub fn cmd_delete_session(
     db: State<'_, Database>,
+    stt: State<'_, std::sync::Arc<crate::stt::SttProcessor>>,
     session_id: String,
 ) -> Result<(), String> {
+    if stt.holds_session(&session_id) {
+        return Err("This meeting is still recording. Stop the recording before deleting it.".into());
+    }
     storage::delete_session(&db, &session_id).map_err(|e| e.to_string())
 }
 

@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
+pub mod level;
 pub mod microphone;
 
 #[cfg(target_os = "macos")]

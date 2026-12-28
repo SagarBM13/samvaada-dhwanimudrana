@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Meeting Recorder needs microphone access to transcribe your speech in real time.</string>
+  <string>SAMVIO needs microphone access to transcribe your speech in real time.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Meeting Recorder needs screen recording access to capture system audio from meetings.</string>
+  <string>SAMVIO needs screen recording access to capture system audio from meetings.</string>
 </dict>
 </plist>

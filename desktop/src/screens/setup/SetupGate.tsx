@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useSetup } from "./useSetup";
+import { useAiNotesSetup } from "../../notes/useAiNotesSetup";
+import { AiNotesChooser } from "../../components/AiNotesChooser";
 import "./SetupGate.css";
 
 interface Props {
@@ -15,25 +17,38 @@ export function SetupGate({ onComplete }: Props) {
     model,
     modelProgress,
     modelError,
+    modelSizeBytes,
     isReady,
     requestMicPermission,
     recheckPermissions,
     openSysAudioSettings,
     openMicPermissionSettings,
     retryModelLoad,
+    downloadModel,
   } = useSetup();
+  const modelSizeMb = modelSizeBytes ? Math.round(modelSizeBytes / 1024 ** 2) : null;
+  const aiNotes = useAiNotesSetup();
+  // Until loaded, treat as "already chosen" so returning users aren't held here.
+  const aiNotesChosen = aiNotes.setup ? aiNotes.setup.provider !== null : true;
 
   const mountTimeRef = useRef(Date.now());
 
-  // Auto-advance silently if everything was already set up (cached model + granted mic).
-  // If it takes more than 2s we stay on this screen so the user can see progress.
+  // Auto-advance silently if everything was already set up (cached model + granted mic)
+  // and the AI notes question has been answered. If it takes more than 2s we stay on
+  // this screen so the user can see progress.
   useEffect(() => {
-    if (!isReady) return;
+    if (!isReady || !aiNotes.setup || !aiNotesChosen) return;
     const elapsed = Date.now() - mountTimeRef.current;
     if (elapsed < 2000) {
       onComplete();
     }
-  }, [isReady, onComplete]);
+  }, [isReady, aiNotes.setup, aiNotesChosen, onComplete]);
+
+  const finish = () => {
+    // Continuing without a choice counts as "skip"; we ask again on first notes.
+    if (!aiNotesChosen) void aiNotes.choose("skipped");
+    onComplete();
+  };
 
   const micIcon = () => {
     if (mic === "granted") return <span>✓</span>;
@@ -68,12 +83,14 @@ export function SetupGate({ onComplete }: Props) {
   const modelIcon = () => {
     if (model === "ready") return <span>✓</span>;
     if (model === "error") return <span>✕</span>;
+    if (model === "needs_download") return <span>↓</span>;
     return <span className="setup-spinner" />;
   };
 
   const modelClass = () => {
     if (model === "ready") return "ok";
     if (model === "error") return "error";
+    if (model === "needs_download") return "pending";
     return "loading";
   };
 
@@ -82,6 +99,11 @@ export function SetupGate({ onComplete }: Props) {
       return "Whisper model ready — fully offline transcription enabled.";
     if (model === "error")
       return `Failed to load: ${modelError ?? "unknown error"}`;
+    if (model === "needs_download")
+      return `Turns speech into text on this computer. One-time ${
+        modelSizeMb ? `${modelSizeMb} MB ` : ""
+      }download — after that, recording works fully offline.`;
+    if (model === "checking") return "Checking…";
     if (modelProgress !== null && modelProgress < 100)
       return `Downloading… ${modelProgress}%`;
     if (modelProgress === 100) return "Loading model into memory…";
@@ -118,7 +140,7 @@ export function SetupGate({ onComplete }: Props) {
     <div className="setup-gate">
       <div className="setup-header">
         <span className="setup-logo">🎙</span>
-        <h1 className="setup-title">Meeting Recorder</h1>
+        <h1 className="setup-title">SAMVIO</h1>
         <p className="setup-subtitle">
           Complete setup before your first recording
         </p>
@@ -186,6 +208,11 @@ export function SetupGate({ onComplete }: Props) {
             )}
           </div>
           <div className="setup-row-action">
+            {model === "needs_download" && (
+              <button className="setup-btn" onClick={downloadModel}>
+                Download{modelSizeMb ? ` (${modelSizeMb} MB)` : ""}
+              </button>
+            )}
             {model === "error" && (
               <button className="setup-btn" onClick={retryModelLoad}>
                 Retry
@@ -227,10 +254,22 @@ export function SetupGate({ onComplete }: Props) {
         </div>
       </div>
 
+      <div className="setup-card setup-ai-card">
+        <div className="setup-row-title">
+          AI Notes
+          <span className="setup-badge optional">Optional</span>
+        </div>
+        <div className="setup-row-desc">
+          Summaries, decisions and action items after each meeting. Choose how
+          they are made — you can change this later in Settings.
+        </div>
+        <AiNotesChooser notes={aiNotes} allowSkip />
+      </div>
+
       <button
         className="setup-continue-btn"
         disabled={!isReady}
-        onClick={onComplete}
+        onClick={finish}
       >
         {isReady ? "Start Recording →" : "Waiting for required setup…"}
       </button>

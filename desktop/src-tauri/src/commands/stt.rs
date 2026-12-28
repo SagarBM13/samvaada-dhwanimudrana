@@ -1,9 +1,7 @@
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State, Window};
-use crate::stt::{SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
-
-const MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
+use tauri::{AppHandle, Emitter, State, Window};
+use crate::stt::{self, SttProcessor, processor::{SttModelProgressEvent, TranscriptSegmentEvent}};
+use crate::storage::Database;
 
 /// Ensure the GGML model is downloaded (if needed) and loaded into the processor.
 /// Emits `stt-model-progress` during download and `stt-model-ready` when done.
@@ -12,6 +10,7 @@ pub async fn cmd_stt_setup(
     window: Window,
     app: AppHandle,
     stt: State<'_, Arc<SttProcessor>>,
+    db: State<'_, Database>,
 ) -> Result<(), String> {
     if stt.is_model_loaded() {
         window.emit("stt-model-ready", ()).ok();
@@ -20,23 +19,32 @@ pub async fn cmd_stt_setup(
 
     let stt_arc = Arc::clone(&*stt);
 
-    let models_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models");
+    let models_dir = crate::models::models_dir(&app)?;
 
     tokio::fs::create_dir_all(&models_dir)
         .await
         .map_err(|e| e.to_string())?;
 
-    let model_path = models_dir.join("ggml-small-q5_1.bin");
+    let model_path = models_dir.join(stt::MODEL_FILE_NAME);
 
     log::info!("[stt] model path: {}", model_path.display());
 
-    if !model_path.exists() {
+    // A partial file left by an interrupted download (or by older versions,
+    // which downloaded in place) is removed and fetched again.
+    stt::MODEL.remove_if_damaged(&model_path);
+
+    if !stt::MODEL.is_installed(&model_path) {
         log::info!("[stt] model not cached — downloading");
-        download_model(&window, MODEL_URL, &model_path).await?;
+        window.emit("stt-model-progress", SttModelProgressEvent { percent: 0 }).ok();
+        let progress_window = window.clone();
+        stt::MODEL
+            .download(&model_path, |percent| {
+                progress_window
+                    .emit("stt-model-progress", SttModelProgressEvent { percent })
+                    .ok();
+            })
+            .await?;
+        log::info!("[stt] model downloaded and verified");
     } else {
         log::info!("[stt] model already cached — loading");
         // Emit a single progress event so JS knows we're loading from cache.
@@ -46,15 +54,15 @@ pub async fn cmd_stt_setup(
     // Load model on a blocking thread — WhisperContext::new blocks while mmap'ing the file.
     let win_clone = window.clone();
     let path_clone = model_path.clone();
+    let db_clone = (*db).clone();
     tokio::task::spawn_blocking(move || {
         log::info!("[stt] loading model into memory...");
-        let result = stt_arc.load_model(&path_clone);
+        let result = stt_arc.load_model(&path_clone, db_clone);
         log::info!("[stt] load_model returned: {:?}", result.is_ok());
         result
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e)?;
+    .map_err(|e| e.to_string())??;
 
     log::info!("[stt] emitting stt-model-ready");
     win_clone.emit("stt-model-ready", ()).ok();
@@ -73,55 +81,48 @@ pub fn cmd_poll_stt_segments(
         .collect()
 }
 
-async fn download_model(
-    window: &Window,
-    url: &str,
-    dest: &std::path::Path,
-) -> Result<(), String> {
-    use futures_util::StreamExt;
-    use tokio::io::AsyncWriteExt;
+#[derive(Debug, serde::Serialize)]
+pub struct SttModelStatus {
+    /// Which Whisper model this version uses.
+    pub model_id: &'static str,
+    /// A complete copy is on this computer; transcription works offline.
+    pub installed: bool,
+    /// Loaded into memory, so recording can transcribe right away.
+    pub loaded: bool,
+    pub size_bytes: u64,
+}
 
-    log::info!("[stt] downloading model from {url}");
-    window.emit("stt-model-progress", SttModelProgressEvent { percent: 0 }).ok();
+/// Whether the Whisper model still needs downloading, so first-run setup can
+/// ask the user before starting a download.
+#[tauri::command]
+pub fn cmd_stt_model_status(
+    app: AppHandle,
+    stt: State<'_, Arc<SttProcessor>>,
+) -> Result<SttModelStatus, String> {
+    let path = crate::models::models_dir(&app)?.join(stt::MODEL_FILE_NAME);
+    stt::MODEL.remove_if_damaged(&path);
+    Ok(SttModelStatus {
+        model_id: stt::MODEL_ID,
+        installed: stt::MODEL.is_installed(&path),
+        loaded: stt.is_model_loaded(),
+        size_bytes: stt::MODEL.size_bytes,
+    })
+}
 
-    let resp = reqwest::get(url)
-        .await
-        .map_err(|e| format!("Model download failed: {e}"))?;
+/// The languages meetings are spoken in, e.g. ["en", "hi", "kn"].
+#[tauri::command]
+pub fn cmd_get_transcription_languages(db: State<'_, Database>) -> Vec<String> {
+    stt::processor::transcription_languages(&db)
+}
 
-    if !resp.status().is_success() {
-        return Err(format!("Model download returned HTTP {}", resp.status()));
+#[tauri::command]
+pub fn cmd_set_transcription_languages(db: State<'_, Database>, languages: Vec<String>) -> Result<(), String> {
+    if languages.is_empty() {
+        return Err("choose at least one meeting language".into());
     }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    log::info!("[stt] download size: {total_bytes} bytes");
-
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u8 = 0;
-
-    let mut file = tokio::fs::File::create(dest)
-        .await
-        .map_err(|e| format!("Cannot create model file: {e}"))?;
-
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Download stream error: {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Write error: {e}"))?;
-        downloaded += chunk.len() as u64;
-
-        if total_bytes > 0 {
-            let pct = (downloaded * 100 / total_bytes) as u8;
-            if pct != last_pct {
-                last_pct = pct;
-                window
-                    .emit("stt-model-progress", SttModelProgressEvent { percent: pct })
-                    .ok();
-            }
-        }
+    if let Some(bad) = languages.iter().find(|l| !stt::processor::SUPPORTED_LANGUAGES.contains(&l.as_str())) {
+        return Err(format!("unsupported transcription language '{bad}'"));
     }
-
-    file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
-    log::info!("[stt] download complete ({downloaded} bytes)");
-    Ok(())
+    crate::storage::set_setting(&db, stt::processor::LANGUAGES_KEY, Some(&languages.join(",")))
+        .map_err(|e| e.to_string())
 }

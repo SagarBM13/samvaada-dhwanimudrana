@@ -30,17 +30,14 @@ function reconcileSource(segments: TranscriptSegment[]): TranscriptSegment[] {
     const overlap = prevEnd - seg.start_time_sec;
 
     if (overlap > OVERLAP_THRESHOLD_SEC) {
-      if (seg.is_final || prev.is_final) {
-        if (seg.is_final && !prev.is_final) {
-          result[result.length - 1] = seg;
-        } else if (!seg.is_final && prev.is_final) {
-          // keep prev — final beats live
-        } else if (seg.text.length > prev.text.length) {
-          result[result.length - 1] = seg;
-        }
-      } else {
-        result.push(seg);
+      if (seg.is_final && !prev.is_final) {
+        result[result.length - 1] = seg;
+      } else if (!seg.is_final && prev.is_final) {
+        // keep prev — final beats live
+      } else if (seg.text.length > prev.text.length) {
+        result[result.length - 1] = seg;
       }
+      // else: prev wins (longer or equal, same finality)
     } else {
       result.push(seg);
     }

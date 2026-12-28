@@ -9,12 +9,14 @@ import {
   openPermissionSettings,
   listAudioDevices,
   sttSetup,
+  sttModelStatus,
 } from "../../storage/ipc";
 
 export type MicStatus =
   "checking" | "granted" | "denied" | "prompt" | "requesting" | "no_device";
 export type SysAudioStatus = "checking" | "granted" | "denied" | "unsupported";
-export type ModelStatus = "loading" | "ready" | "error";
+/** "needs_download": not on this computer yet; waiting for the user to agree. */
+export type ModelStatus = "checking" | "needs_download" | "loading" | "ready" | "error";
 
 export interface SetupResult {
   mic: MicStatus;
@@ -24,7 +26,10 @@ export interface SetupResult {
   model: ModelStatus;
   modelProgress: number | null;
   modelError: string | null;
+  /** Download size in bytes, shown before asking to download. */
+  modelSizeBytes: number | null;
   isReady: boolean;
+  downloadModel: () => void;
   requestMicPermission: () => Promise<void>;
   recheckPermissions: () => Promise<void>;
   openSysAudioSettings: () => Promise<void>;
@@ -37,7 +42,8 @@ export function useSetup(): SetupResult {
   const [micMessage, setMicMessage] = useState("");
   const [sysAudio, setSysAudio] = useState<SysAudioStatus>("checking");
   const [sysAudioMessage, setSysAudioMessage] = useState("");
-  const [model, setModel] = useState<ModelStatus>("loading");
+  const [model, setModel] = useState<ModelStatus>("checking");
+  const [modelSizeBytes, setModelSizeBytes] = useState<number | null>(null);
   const [modelProgress, setModelProgress] = useState<number | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
 
@@ -151,8 +157,15 @@ export function useSetup(): SetupResult {
       });
   }, []);
 
+  // Load straight away when the model is already here; otherwise ask first.
   useEffect(() => {
-    startModelLoad();
+    sttModelStatus()
+      .then((s) => {
+        setModelSizeBytes(s.size_bytes);
+        if (s.installed) startModelLoad();
+        else setModel("needs_download");
+      })
+      .catch(() => startModelLoad());
   }, [startModelLoad]);
 
   // ── Actions ───────────────────────────────────────────────────────────────
@@ -207,7 +220,9 @@ export function useSetup(): SetupResult {
     model,
     modelProgress,
     modelError,
+    modelSizeBytes,
     isReady: mic === "granted" && model === "ready",
+    downloadModel: startModelLoad,
     requestMicPermission,
     recheckPermissions,
     openSysAudioSettings,

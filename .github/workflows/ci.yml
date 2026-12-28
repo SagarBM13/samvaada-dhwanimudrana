@@ -1,0 +1,169 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+# A newer push to the same branch cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── TypeScript + Vitest (fast, runs everywhere) ────────────────────────────
+  frontend:
+    name: Frontend — tsc + vitest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+  # ── Rust tests ─────────────────────────────────────────────────────────────
+  rust:
+    name: Rust — cargo test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+
+    defaults:
+      run:
+        working-directory: desktop/src-tauri
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          # Keep compiled dependencies even when tests fail, so retries are fast.
+          cache-on-failure: true
+
+      # macOS: install system audio dependencies
+      - name: Install macOS deps
+        if: runner.os == 'macOS'
+        run: |
+          # Xcode command-line tools are pre-installed on GitHub runners
+          echo "macOS deps satisfied by runner image"
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libclang-dev pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libasound2-dev libdbus-1-dev patchelf file
+
+      # Windows: install MSVC build tools (pre-installed on windows-latest)
+      - name: Install Windows deps
+        if: runner.os == 'Windows'
+        run: echo "MSVC build tools pre-installed"
+
+      # Tauri only checks that the local-AI sidecar file exists; nothing here
+      # runs it. A placeholder skips the slow llama.cpp build. The real
+      # binary is built by sidecar.yml (when its scripts change) and release.yml.
+      - name: Placeholder llama-server sidecar
+        shell: bash
+        working-directory: desktop
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          ext=""; [[ "$RUNNER_OS" == "Windows" ]] && ext=".exe"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/llama-server-$triple$ext"
+
+      - name: Cargo test (unit)
+        run: cargo test --lib --all
+
+      - name: Integration tests
+        run: cargo test --test db_integration
+
+      - name: Clippy
+        run: cargo clippy --all -- -D warnings
+
+  # ── Tauri build check (not a full package — just confirms it compiles) ─────
+  tauri-build-check:
+    name: Tauri build check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          # Keep compiled dependencies even when tests fail, so retries are fast.
+          cache-on-failure: true
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libclang-dev pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libasound2-dev libdbus-1-dev patchelf file
+
+      # Tauri only checks that the local-AI sidecar file exists; nothing here
+      # runs it. A placeholder skips the slow llama.cpp build. The real
+      # binary is built by sidecar.yml (when its scripts change) and release.yml.
+      - name: Placeholder llama-server sidecar
+        shell: bash
+        working-directory: desktop
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          ext=""; [[ "$RUNNER_OS" == "Windows" ]] && ext=".exe"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/llama-server-$triple$ext"
+
+      - name: Tauri build (no bundle — compile check only)
+        run: npx tauri build --no-bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: placeholder
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""

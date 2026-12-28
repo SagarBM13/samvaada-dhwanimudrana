@@ -11,6 +11,19 @@ import type {
   AudioDevice,
   StartCaptureResult,
   CaptureStatusResponse,
+  NoteRecord,
+  JobRecord,
+  SearchResult,
+  StorageStats,
+  PermissionState,
+  SpeakerSettings,
+  SpeakerSnapshot,
+  AiNotesSetup,
+  LocalModelVariant,
+  NoteTemplate,
+  NotesChoice,
+  NotesProvider,
+  RemoteProvider,
 } from "../types";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -18,9 +31,10 @@ import type {
 export async function createSession(
   sessionId: string,
   hasMeetingAudio: boolean,
+  title: string,
 ): Promise<void> {
   await invoke("cmd_create_session", {
-    input: { session_id: sessionId, has_meeting_audio: hasMeetingAudio },
+    input: { session_id: sessionId, has_meeting_audio: hasMeetingAudio, title },
   });
 }
 
@@ -166,6 +180,15 @@ export async function listAudioDevices(): Promise<AudioDevice[]> {
   return invoke<AudioDevice[]>("cmd_list_audio_devices");
 }
 
+/** Microphone chosen in Settings (device name); null means the system default. */
+export function getMicrophone(): Promise<string | null> {
+  return invoke<string | null>("cmd_get_microphone");
+}
+
+export function setMicrophone(name: string | null): Promise<void> {
+  return invoke("cmd_set_microphone", { name });
+}
+
 export async function startCapture(
   sessionId: string,
   micDeviceId?: string,
@@ -180,8 +203,8 @@ export async function startCapture(
   });
 }
 
-export async function stopCapture(): Promise<void> {
-  await invoke("cmd_stop_capture");
+export async function stopCapture(sessionId?: string): Promise<void> {
+  await invoke("cmd_stop_capture", { sessionId: sessionId ?? null });
 }
 
 export async function getCaptureStatus(): Promise<CaptureStatusResponse> {
@@ -189,6 +212,16 @@ export async function getCaptureStatus(): Promise<CaptureStatusResponse> {
 }
 
 // ── STT ───────────────────────────────────────────────────────────────────────
+
+/** Whether the Whisper model is already on this computer (and its download size). */
+export async function sttModelStatus(): Promise<{
+  model_id: string;
+  installed: boolean;
+  loaded: boolean;
+  size_bytes: number;
+}> {
+  return invoke("cmd_stt_model_status");
+}
 
 /** Download (if needed) and load the Whisper GGML model. Emits stt-model-progress / stt-model-ready events. */
 export async function sttSetup(): Promise<void> {
@@ -217,7 +250,8 @@ export async function exportAudio(
 
 // ── Permissions ───────────────────────────────────────────────────────────────
 
-export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
+// Defined once in types; re-exported for existing importers of this module.
+export type { PermissionState };
 
 export interface SystemAudioPermissionStatus {
   state: PermissionState;
@@ -261,4 +295,190 @@ export async function requestMicPermission(): Promise<MicPermissionStatus> {
 /** Opens System Settings → Privacy & Security → Microphone. */
 export async function openMicSettings(): Promise<void> {
   await invoke("cmd_open_mic_settings");
+}
+
+// ── Meetings ──────────────────────────────────────────────────────────────────
+
+export async function renameSession(
+  sessionId: string,
+  title: string,
+): Promise<void> {
+  await invoke("cmd_rename_session", {
+    input: { session_id: sessionId, title },
+  });
+}
+
+export async function searchTranscript(query: string): Promise<SearchResult[]> {
+  return invoke<SearchResult[]>("cmd_search_transcript", { query });
+}
+
+export async function retryJob(jobId: number): Promise<void> {
+  await invoke("cmd_retry_job", { jobId });
+}
+
+export async function listJobsForSession(
+  sessionId: string,
+): Promise<JobRecord[]> {
+  return invoke<JobRecord[]>("cmd_list_jobs_for_session", { sessionId });
+}
+
+export async function getStorageStats(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_get_storage_stats");
+}
+
+/** Removes model files this version no longer uses, then reports usage. */
+export async function cleanStorage(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_clean_storage");
+}
+
+/** Deletes every downloaded model; they download again when next needed. */
+export async function deleteDownloadedModels(): Promise<StorageStats> {
+  return invoke<StorageStats>("cmd_delete_downloaded_models");
+}
+
+export async function exportMarkdown(sessionId: string): Promise<string> {
+  return invoke<string>("cmd_export_markdown", { sessionId });
+}
+
+// ── AI Notes ──────────────────────────────────────────────────────────────────
+
+export async function generateNotes(
+  sessionId: string,
+  provider: NotesProvider,
+  template: string | null = null,
+): Promise<number> {
+  return invoke<number>("cmd_generate_notes", {
+    input: { session_id: sessionId, provider, template },
+  });
+}
+
+export async function listNoteTemplates(): Promise<NoteTemplate[]> {
+  return invoke<NoteTemplate[]>("cmd_list_note_templates");
+}
+
+/** Saves the user's edit of finished AI notes. */
+export async function updateNote(noteId: number, summaryMd: string): Promise<void> {
+  await invoke("cmd_update_note", { noteId, summaryMd });
+}
+
+/** Model and, for Ollama and custom servers, address; empty restores defaults. */
+export async function setProviderSettings(
+  provider: RemoteProvider,
+  model: string,
+  baseUrl: string | null,
+): Promise<void> {
+  await invoke("cmd_set_provider_settings", { provider, model, baseUrl });
+}
+
+export async function setLocalAiModel(variant: LocalModelVariant): Promise<void> {
+  await invoke("cmd_set_local_ai_model", { variant });
+}
+
+/** Path of one audio file with the whole meeting; null when there is none. */
+export async function getPlaybackAudio(sessionId: string): Promise<string | null> {
+  return invoke<string | null>("cmd_get_playback_audio", { sessionId });
+}
+
+/** Asks for an audio file and makes a meeting from it; null when cancelled. */
+export async function importAudio(): Promise<{ session_id: string } | null> {
+  return invoke<{ session_id: string } | null>("cmd_import_audio");
+}
+
+export async function listNotes(sessionId: string): Promise<NoteRecord[]> {
+  return invoke<NoteRecord[]>("cmd_list_notes", { sessionId });
+}
+
+export async function setApiKey(provider: string, key: string): Promise<void> {
+  await invoke("cmd_set_api_key", { input: { provider, key } });
+}
+
+export async function hasApiKey(provider: string): Promise<boolean> {
+  return invoke<boolean>("cmd_has_api_key", { provider });
+}
+
+// ── Speaker names ─────────────────────────────────────────────────────────────
+
+export async function getSpeakerSettings(): Promise<SpeakerSettings> {
+  return invoke<SpeakerSettings>("cmd_get_speaker_settings");
+}
+
+/** Empty or null clears the name. Applies from the next recording start/resume. */
+export async function setSelfName(name: string | null): Promise<void> {
+  await invoke("cmd_set_self_name", { name });
+}
+
+export async function requestAccessibilityPermission(): Promise<PermissionState> {
+  return invoke<PermissionState>("cmd_request_accessibility_permission");
+}
+
+export async function openAccessibilitySettings(): Promise<void> {
+  await invoke("cmd_open_accessibility_settings");
+}
+
+/** Reads meeting windows once and saves every label to a local JSON file. */
+export async function saveSpeakerSnapshot(): Promise<SpeakerSnapshot> {
+  return invoke<SpeakerSnapshot>("cmd_save_speaker_snapshot");
+}
+
+// ── AI notes setup ────────────────────────────────────────────────────────────
+
+export async function getAiNotesSetup(): Promise<AiNotesSetup> {
+  return invoke<AiNotesSetup>("cmd_get_ai_notes_setup");
+}
+
+export async function setAiNotesProvider(provider: NotesChoice): Promise<void> {
+  await invoke("cmd_set_ai_notes_provider", { provider });
+}
+
+/** Starts the background model download; listen for local-ai-* events. */
+export async function downloadLocalAi(): Promise<void> {
+  await invoke("cmd_download_local_ai");
+}
+
+/** Native confirm dialog (window.confirm is not shown in the app's webview). */
+export async function confirmAction(
+  title: string,
+  message: string,
+  confirmLabel: string,
+): Promise<boolean> {
+  return invoke<boolean>("cmd_confirm", { title, message, confirmLabel });
+}
+
+/** Save-as dialog that writes `contents`; resolves to the path, or null if cancelled. */
+export async function saveTextFile(
+  defaultName: string,
+  extension: string,
+  contents: string,
+): Promise<string | null> {
+  return invoke<string | null>("cmd_save_text_file", { defaultName, extension, contents });
+}
+
+/** The user's own rough notes for a meeting. */
+export async function getUserNotes(sessionId: string): Promise<string> {
+  return invoke<string>("cmd_get_user_notes", { sessionId });
+}
+
+export async function setUserNotes(sessionId: string, notes: string): Promise<void> {
+  await invoke("cmd_set_user_notes", { sessionId, notes });
+}
+
+/** The transcript a meeting is read as (final lines once they exist, else live lines). */
+export async function getMeetingTranscript(sessionId: string): Promise<TranscriptSegment[]> {
+  return invoke<TranscriptSegment[]>("cmd_get_meeting_transcript", { sessionId });
+}
+
+export type TranscriptionLanguage = "en" | "hi" | "kn";
+
+/** Languages meetings are spoken in; each clip is transcribed in the likeliest one. */
+export async function getTranscriptionLanguages(): Promise<TranscriptionLanguage[]> {
+  return invoke<TranscriptionLanguage[]>("cmd_get_transcription_languages");
+}
+
+export async function setTranscriptionLanguages(languages: TranscriptionLanguage[]): Promise<void> {
+  await invoke("cmd_set_transcription_languages", { languages });
+}
+
+/** Re-runs full-quality transcription of a meeting's saved audio. */
+export async function retranscribe(sessionId: string): Promise<void> {
+  await invoke("cmd_retranscribe", { sessionId });
 }

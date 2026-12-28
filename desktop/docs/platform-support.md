@@ -4,17 +4,22 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Microphone capture | Scaffolded | Via `cpal` — requires `NSMicrophoneUsageDescription` entitlement |
-| System audio capture | Scaffolded (Phase 4) | Via ScreenCaptureKit; requires macOS 12.3+ and Screen Recording permission |
+| Microphone capture | Implemented | Via `cpal` — requires `NSMicrophoneUsageDescription` entitlement |
+| System audio capture | Implemented | Via ScreenCaptureKit (`screencapturekit` crate); requires macOS 12.3+ and Screen Recording permission |
 | SQLite persistence | Implemented | Via `rusqlite` (bundled) |
 | Crash recovery | Implemented | Detects interrupted sessions on startup |
-| Build | Not verified | Requires Rust toolchain |
+| Durable audio segments | Pending M2 | Audio not yet written to disk — crash loses audio |
+| Meeting speaker names | Implemented, not yet verified in live meetings | Reads the active speaker from Zoom, Teams and Google Meet (Chrome, Edge, Brave, Arc, Safari) windows through Accessibility (`speakers/macos.rs`); optional |
+| Build | Not verified | Requires Rust toolchain (`rustup`) |
 
 **Required permissions**:
 - Microphone: granted via macOS permission dialog on first use
 - Screen & System Audio Recording: manual grant in System Settings → Privacy & Security → Screen & System Audio Recording (macOS 13+)
+- Accessibility (optional, for speaker names): Settings → Speaker Names → Grant Access, or System Settings → Privacy & Security → Accessibility. Without it meeting lines show as MTG.
 
-**Known limitation**: The ScreenCaptureKit Phase 4 adapter is a stub. System audio capture will return an error until the Swift/ObjC bridge is implemented.
+**Speaker names**: while recording, the app polls the meeting window every 500 ms, records each change of active speaker in `speaker_events` (on the system-audio timeline), drops the user's own tile (marked `(Me)`/`(You)` by the app, or matching *Your name in meetings*), and gives each meeting line the name that overlaps it most. For Chromium browsers it sets `AXManualAccessibility` so web content is exposed. If names are missing, use Settings → Speaker Names → *Save meeting window snapshot* during a meeting to see what the meeting app exposes, then tune `speakers/parse.rs`.
+
+**Note**: ScreenCaptureKit capture is implemented (`audio/macos/mod.rs`) but untested end-to-end. Verify on macOS 13+ Ventura and later.
 
 ---
 
@@ -38,13 +43,14 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Microphone capture | Scaffolded | Via `cpal` + WASAPI backend |
-| System audio capture | Scaffolded (Phase 4) | Via WASAPI loopback |
+| Microphone capture | Implemented | Via `cpal` + WASAPI backend |
+| System audio capture | Implemented | Via WASAPI loopback (`audio/windows/mod.rs`); naive decimation — upgrade to `rubato` in M3 |
 | SQLite persistence | Implemented | Via `rusqlite` (bundled) |
 | Crash recovery | Implemented | |
-| Build | Not verified | Requires Visual Studio Build Tools |
+| Durable audio segments | Pending M2 | Audio not yet written to disk — crash loses audio |
+| Build | Not verified | Requires Visual Studio Build Tools 2022 + Windows 10 SDK |
 
-**Known limitation**: The WASAPI loopback adapter is a stub. Enable the `windows-system-audio` feature and implement the capture loop to complete Phase 4.
+**Note**: WASAPI loopback capture is implemented but untested end-to-end. The resampler uses naive decimation (no anti-aliasing filter); replace with `rubato` in M3 to reduce aliasing on wide-bandwidth meeting audio.
 
 ---
 
