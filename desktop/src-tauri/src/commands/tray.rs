@@ -106,7 +106,7 @@ fn handle(app: &AppHandle, id: &str) {
 
 #[cfg(target_os = "macos")]
 fn with_icon(builder: TrayIconBuilder<Wry>, _app: &AppHandle) -> TrayIconBuilder<Wry> {
-    builder.icon(bars_icon()).icon_as_template(true)
+    builder.icon_templated(bars_icon())
 }
 
 #[cfg(not(target_os = "macos"))]
