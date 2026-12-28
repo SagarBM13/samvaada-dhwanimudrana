@@ -1,6 +1,6 @@
 [package]
 name = "meeting-recorder"
-version = "0.1.0"
+version = "0.1.1"
 description = "SAMVIO: open-source, privacy-first AI meeting recorder"
 license = "MIT"
 repository = "https://github.com/SagarBM13/samvaada-dhwanimudrana"
