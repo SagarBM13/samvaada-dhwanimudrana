@@ -222,9 +222,9 @@ mod tests {
     #[test]
     fn detects_the_local_user() {
         assert!(parse_label("You are speaking").unwrap().is_self);
-        assert!(parse_label("Sagar M (Me), speaking").unwrap().is_self);
-        assert!(parse_label("Sagar M (Host, me) speaking").unwrap().is_self);
-        assert!(parse_label("Sagar (You), talking").unwrap().is_self);
+        assert!(parse_label("Alex Kim (Me), speaking").unwrap().is_self);
+        assert!(parse_label("Alex Kim (Host, me) speaking").unwrap().is_self);
+        assert!(parse_label("Alex (You), talking").unwrap().is_self);
     }
 
     #[test]
@@ -257,7 +257,7 @@ mod tests {
         let labels = [
             "Sophia Lee, speaking",
             "sophia lee speaking",
-            "Sagar M (Me), speaking",
+            "Alex Kim (Me), speaking",
             "Raj is talking",
             "Participants",
         ];

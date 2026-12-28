@@ -99,6 +99,11 @@ export function AiNotesChooser({ notes, allowSkip }: Props) {
           {local.variant === "light" && (
             <p className="ai-option-desc">Light works on computers with less memory. Its notes are a little less exact.</p>
           )}
+          <p className="ai-option-licence">
+            {local.variant === "light"
+              ? "Light uses Qwen 3.5 2B, under the Apache 2.0 licence."
+              : "Standard uses Google's Gemma 3. Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms."}
+          </p>
           {model.state === "ready" ? (
             setup.provider === "local" ? (
               <span className="ai-option-done">✓ Ready</span>

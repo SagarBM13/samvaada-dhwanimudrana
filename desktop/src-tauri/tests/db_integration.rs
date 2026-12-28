@@ -492,9 +492,9 @@ fn speaker_name_round_trips_and_events_cascade() {
 fn app_settings_set_replace_and_clear() {
     let (db, _dir) = temp_db();
     assert_eq!(get_setting(&db, "speaker.self_name").unwrap(), None);
-    set_setting(&db, "speaker.self_name", Some("Sagar M")).unwrap();
-    set_setting(&db, "speaker.self_name", Some("Sagar")).unwrap();
-    assert_eq!(get_setting(&db, "speaker.self_name").unwrap().as_deref(), Some("Sagar"));
+    set_setting(&db, "speaker.self_name", Some("Alex Kim")).unwrap();
+    set_setting(&db, "speaker.self_name", Some("Alex")).unwrap();
+    assert_eq!(get_setting(&db, "speaker.self_name").unwrap().as_deref(), Some("Alex"));
     set_setting(&db, "speaker.self_name", None).unwrap();
     assert_eq!(get_setting(&db, "speaker.self_name").unwrap(), None);
 }

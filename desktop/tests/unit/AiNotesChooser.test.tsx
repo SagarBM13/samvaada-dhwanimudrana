@@ -63,6 +63,15 @@ describe("AiNotesChooser", () => {
     expect(backend.called("cmd_set_local_ai_model")[0]!.args).toEqual({ variant: "light" });
   });
 
+  it("shows the terms of the chosen local model", async () => {
+    await renderWith(aiSetup({ variant: "standard" }));
+    expect(screen.getByText(/Gemma is provided under and subject to the Gemma Terms of Use found at ai\.google\.dev\/gemma\/terms/)).toBeInTheDocument();
+    cleanup();
+    await renderWith(aiSetup({ variant: "light" }));
+    expect(screen.getByText("Light uses Qwen 3.5 2B, under the Apache 2.0 licence.")).toBeInTheDocument();
+    expect(screen.queryByText(/Gemma Terms of Use/)).not.toBeInTheDocument();
+  });
+
   it("locks the model choice while a model downloads", async () => {
     await renderWith(aiSetup({ model: { state: "downloading", percent: 40 } }));
     expect(screen.getByRole("radio", { name: /Light/ })).toBeDisabled();

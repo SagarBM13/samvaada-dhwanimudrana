@@ -340,7 +340,7 @@ function SpeakerNamesSection() {
               <input
                 className="api-key-input"
                 type="text"
-                placeholder="e.g. Sagar M"
+                placeholder="e.g. Alex Kim"
                 value={selfName}
                 onChange={(e) => setSelfName(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void saveName()}

@@ -237,3 +237,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.ai-option-licence {
+  margin: 6px 0 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
