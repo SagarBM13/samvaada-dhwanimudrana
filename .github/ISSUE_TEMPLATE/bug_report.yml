@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in SAMVIO doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SAMVIO version
+      description: Shown at the bottom of Settings.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS (Apple chip), macOS (Intel), Windows, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: ai
+    attributes:
+      label: AI notes provider (if relevant)
+      options: [Not relevant, On this computer, Groq, Gemini, OpenAI, Claude, OpenRouter, Ollama, Custom server]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots or error messages help. Please remove anything private from meeting transcripts.

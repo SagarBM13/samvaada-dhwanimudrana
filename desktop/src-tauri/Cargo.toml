@@ -1,7 +1,9 @@
 [package]
 name = "meeting-recorder"
 version = "0.1.0"
-description = "Cross-platform desktop meeting recorder with local STT"
+description = "SAMVIO: open-source, privacy-first AI meeting recorder"
+license = "MIT"
+repository = "https://github.com/SagarBM13/samvaada-dhwanimudrana"
 authors = ["SAMVIO contributors"]
 edition = "2021"
 rust-version = "1.77"
