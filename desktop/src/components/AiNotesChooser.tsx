@@ -41,10 +41,8 @@ const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 export function AiNotesChooser({ notes, allowSkip }: Props) {
   const { setup, error } = notes;
   const chosenIsMore = !!setup?.provider && (MORE as string[]).includes(setup.provider);
-  const [showMore, setShowMore] = useState(chosenIsMore);
-  useEffect(() => {
-    if (chosenIsMore) setShowMore(true);
-  }, [chosenIsMore]);
+  const [moreToggled, setMoreToggled] = useState<boolean | null>(null);
+  const showMore = moreToggled ?? chosenIsMore;
   if (!setup) return null;
 
   const local = setup.local;
@@ -132,7 +130,7 @@ export function AiNotesChooser({ notes, allowSkip }: Props) {
       {option("groq")}
       {option("gemini")}
 
-      <button className="ai-more" aria-expanded={showMore} onClick={() => setShowMore((s) => !s)}>
+      <button className="ai-more" aria-expanded={showMore} onClick={() => setMoreToggled(!showMore)}>
         {showMore ? "Fewer providers" : "More providers: OpenAI, Claude, OpenRouter, Ollama, custom"}
       </button>
       {showMore && MORE.map(option)}

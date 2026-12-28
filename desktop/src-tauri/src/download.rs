@@ -121,7 +121,7 @@ impl ModelFile {
             }
             return Err(e);
         }
-        let digest = format!("{:x}", hasher.finalize());
+        let digest = lower_hex(&hasher.finalize());
         if done != self.size_bytes || digest != self.sha256 {
             let _ = tokio::fs::remove_file(&part).await;
             return Err(format!("The downloaded model was damaged (got {done} bytes). Please try again."));
@@ -174,6 +174,14 @@ fn part_path(dest: &Path) -> PathBuf {
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
     dest.with_file_name(name)
+}
+
+pub(crate) fn lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 #[cfg(test)]
@@ -247,7 +255,7 @@ mod tests {
     fn model_for(body: &[u8], url: String) -> ModelFile {
         ModelFile {
             url: Box::leak(url.into_boxed_str()),
-            sha256: Box::leak(format!("{:x}", Sha256::digest(body)).into_boxed_str()),
+            sha256: Box::leak(super::lower_hex(&Sha256::digest(body)).into_boxed_str()),
             size_bytes: body.len() as u64,
         }
     }
