@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # SQLite — bundled so no system lib required
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Async runtime (Tauri 2 uses tokio internally)
 tokio = { version = "1", features = ["full"] }
