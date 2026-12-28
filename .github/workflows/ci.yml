@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04]
 
     defaults:
       run:
@@ -69,13 +69,6 @@ jobs:
           workspaces: desktop/src-tauri
           # Keep compiled dependencies even when tests fail, so retries are fast.
           cache-on-failure: true
-
-      # macOS: install system audio dependencies
-      - name: Install macOS deps
-        if: runner.os == 'macOS'
-        run: |
-          # Xcode command-line tools are pre-installed on GitHub runners
-          echo "macOS deps satisfied by runner image"
 
       - name: Install Linux deps
         if: runner.os == 'Linux'
@@ -111,6 +104,66 @@ jobs:
       - name: Clippy
         run: cargo clippy --all -- -D warnings
 
+  # ── macOS: tests and build check in one job ────────────────────────────────
+  # GitHub's macOS arm64 runners are scarce, so the Mac needs one runner per
+  # run instead of two.
+  macos:
+    name: macOS — cargo test + Tauri build check
+    runs-on: macos-latest
+
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: desktop/src-tauri
+          cache-on-failure: true
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Placeholder llama-server sidecar
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/llama-server-$triple"
+
+      - name: Cargo test (unit)
+        working-directory: desktop/src-tauri
+        run: cargo test --lib --all
+
+      - name: Integration tests
+        working-directory: desktop/src-tauri
+        run: cargo test --test db_integration
+
+      - name: Clippy
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all -- -D warnings
+
+      - name: Tauri build (no bundle — compile check only)
+        run: npx tauri build --no-bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: placeholder
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
   # ── Tauri build check (not a full package — just confirms it compiles) ─────
   tauri-build-check:
     name: Tauri build check (${{ matrix.os }})
@@ -118,7 +171,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04]
 
     defaults:
       run:

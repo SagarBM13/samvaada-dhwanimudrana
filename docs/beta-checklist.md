@@ -3,8 +3,9 @@
 ## 1. Automated gates (CI must be green)
 
 - [ ] `frontend` job — tsc + vitest pass on ubuntu-latest
-- [ ] `rust` job — cargo test + clippy pass on macos-latest and windows-latest
-- [ ] `tauri-build-check` — build compiles without errors on both platforms
+- [ ] `rust` job — cargo test + clippy pass on windows-latest and ubuntu-22.04
+- [ ] `macos` job — cargo test, clippy and the Tauri build check pass on macos-latest
+- [ ] `tauri-build-check` — build compiles without errors on Windows and Linux
 - [ ] `db_integration` — all 16 integration tests pass (includes 60-min soak)
 
 ---
