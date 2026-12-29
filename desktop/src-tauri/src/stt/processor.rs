@@ -1,8 +1,10 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use serde::Serialize;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+use crate::stt::bleed::{Heard, SystemTrack};
 use crate::stt::text;
 use crate::stt::vad::{self, StreamVad, Utterance};
 use crate::storage::{Database, TranscriptSegmentRow, get_setting, save_transcript_segment};
@@ -13,6 +15,10 @@ const SAMPLE_RATE: usize = 16_000;
 /// audio callback blocks (send, not try_send) once the queue is full so no
 /// utterances are ever silently dropped.
 const QUEUE_CAPACITY: usize = 64;
+/// How often a microphone thread holding lines rechecks system-audio progress.
+const HOLD_POLL: Duration = Duration::from_millis(250);
+/// Longest a microphone line waits for system audio before it is published anyway.
+const MAX_HOLD: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Clone)]
 pub struct TranscriptSegmentEvent {
@@ -22,8 +28,6 @@ pub struct TranscriptSegmentEvent {
     pub language: String,
     pub start_sec: f64,
     pub end_sec: f64,
-    /// 16-bucket normalised energy fingerprint for bleed-echo deduplication.
-    pub audio_fp: Vec<u8>,
     /// Meeting participant shown as speaking; `None` for mic lines or unknown.
     pub speaker_name: Option<String>,
 }
@@ -37,7 +41,6 @@ struct InferenceRequest {
     samples: Vec<f32>,
     start_sec: f64,
     session_id: String,
-    audio_fp: Vec<u8>,
 }
 
 /// One dedicated inference thread for a single audio source.
@@ -56,6 +59,7 @@ impl InferenceThread {
         source: &'static str,
         ctx: Arc<WhisperContext>,
         db: Database,
+        track: Arc<Mutex<SystemTrack>>,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel::<InferenceRequest>(QUEUE_CAPACITY);
         let segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>> =
@@ -64,7 +68,7 @@ impl InferenceThread {
 
         let handle = thread::Builder::new()
             .name(format!("whisper-{source}"))
-            .spawn(move || inference_loop(source, ctx, rx, segments_out_clone, db))
+            .spawn(move || inference_loop(source, ctx, rx, segments_out_clone, db, track))
             .map_err(|e| e.to_string())?;
 
         Ok(InferenceThread { source, tx, segments_out, handle })
@@ -98,7 +102,6 @@ impl StreamState {
     fn request(&self, session_id: &str, utterance: Utterance) -> InferenceRequest {
         let start_sec = self.base_sec + utterance.start_sample as f64 / SAMPLE_RATE as f64;
         InferenceRequest {
-            audio_fp: audio_fingerprint(&utterance.samples),
             samples: utterance.samples,
             start_sec,
             session_id: session_id.to_string(),
@@ -144,6 +147,7 @@ struct Inner {
     session: Option<ActiveSession>,
     paused_session_id: Option<String>,
     paused_elapsed_sec: f64,
+    track: Arc<Mutex<SystemTrack>>,
 }
 
 pub struct SttProcessor(Mutex<Inner>);
@@ -161,6 +165,7 @@ impl SttProcessor {
             session: None,
             paused_session_id: None,
             paused_elapsed_sec: 0.0,
+            track: Arc::new(Mutex::new(SystemTrack::default())),
         }))
     }
 
@@ -182,9 +187,10 @@ impl SttProcessor {
             .map_err(|e| format!("Failed to load Whisper model: {e:?}"))?;
 
         let ctx_arc = Arc::new(ctx);
+        let track = Arc::clone(&self.0.lock().unwrap().track);
 
-        let mic_thread = InferenceThread::spawn("microphone", Arc::clone(&ctx_arc), db.clone())?;
-        let sys_thread = InferenceThread::spawn("system_audio", Arc::clone(&ctx_arc), db.clone())?;
+        let mic_thread = InferenceThread::spawn("microphone", Arc::clone(&ctx_arc), db.clone(), Arc::clone(&track))?;
+        let sys_thread = InferenceThread::spawn("system_audio", Arc::clone(&ctx_arc), db.clone(), track)?;
 
         let mut inner = self.0.lock().unwrap();
         inner.mic_thread = None;
@@ -239,6 +245,7 @@ impl SttProcessor {
 
         if let Some(t) = &inner.mic_thread { t.drop_session(&session_id); }
         if let Some(t) = &inner.sys_thread { t.drop_session(&session_id); }
+        inner.track.lock().unwrap().start(&session_id, offset);
 
         inner.session = Some(ActiveSession {
             session_id,
@@ -250,8 +257,9 @@ impl SttProcessor {
 
     pub fn stop_session(&self) {
         // --- Phase 1: collect everything we need while holding the lock --------
-        let (flush_mic, flush_sys, mic_tx, sys_tx) = {
+        let (flush_mic, flush_sys, mic_tx, sys_tx, track) = {
             let mut inner = self.0.lock().unwrap();
+            let track = Arc::clone(&inner.track);
 
             let saved = inner.session.as_ref()
                 .map(|s| (s.session_id.clone(), s.mic.elapsed_sec));
@@ -275,7 +283,7 @@ impl SttProcessor {
                 inner.paused_elapsed_sec = elapsed;
             }
 
-            (flush_mic, flush_sys, mic_tx, sys_tx)
+            (flush_mic, flush_sys, mic_tx, sys_tx, track)
         }; // mutex released here
 
         // --- Phase 2: send outside the lock — no deadlock risk -----------------
@@ -285,10 +293,13 @@ impl SttProcessor {
             }
         }
         if let (Some(tx), Some(req)) = (sys_tx, flush_sys) {
+            track.lock().unwrap().queued();
             if let Err(e) = tx.send(req) {
+                track.lock().unwrap().transcribed("", None);
                 log::warn!("[stt] sys flush send error: {e}");
             }
         }
+        track.lock().unwrap().stopped();
     }
 
     pub fn add_mic_audio(&self, samples: &[f32]) {
@@ -302,8 +313,9 @@ impl SttProcessor {
     /// Feeds captured 16 kHz audio to the stream's speech detector and queues
     /// each finished clip for transcription.
     fn add_audio(&self, stream: Stream, samples: &[f32]) {
-        let (tx, requests) = {
+        let (tx, requests, track) = {
             let mut inner = self.0.lock().unwrap();
+            let track = Arc::clone(&inner.track);
             let thread = match stream {
                 Stream::Mic => inner.mic_thread.as_ref(),
                 Stream::Sys => inner.sys_thread.as_ref(),
@@ -316,13 +328,24 @@ impl SttProcessor {
             let utterances = state.vad.push(samples);
             let requests: Vec<InferenceRequest> =
                 utterances.into_iter().map(|u| state.request(&id, u)).collect();
-            (tx, requests)
+            if matches!(stream, Stream::Sys) {
+                let settled_sec = state.base_sec + state.vad.settled_sample() as f64 / SAMPLE_RATE as f64;
+                let mut track = track.lock().unwrap();
+                track.fed(settled_sec, Instant::now());
+                requests.iter().for_each(|_| track.queued());
+            }
+            (tx, requests, track)
         };
 
         // Blocking send outside the lock: backpressure, never dropped.
-        for req in requests {
+        let mut requests = requests.into_iter();
+        while let Some(req) = requests.next() {
             if let Err(e) = tx.send(req) {
                 log::warn!("[stt:{}] inference channel closed: {e}", stream.tag());
+                if matches!(stream, Stream::Sys) {
+                    let mut track = track.lock().unwrap();
+                    (0..=requests.len()).for_each(|_| track.transcribed("", None));
+                }
                 return;
             }
         }
@@ -392,116 +415,180 @@ impl SttProcessor {
 
 }
 
+/// A transcribed clip ready to be saved and shown.
+struct Transcribed {
+    event: TranscriptSegmentEvent,
+    row: TranscriptSegmentRow,
+}
+
+impl Transcribed {
+    fn heard(&self) -> Heard {
+        Heard { text: self.event.text.clone(), start_sec: self.event.start_sec, end_sec: self.event.end_sec }
+    }
+}
+
 fn inference_loop(
     source: &'static str,
     ctx: Arc<WhisperContext>,
     rx: mpsc::Receiver<InferenceRequest>,
     segments_out: Arc<Mutex<Vec<TranscriptSegmentEvent>>>,
     db: Database,
+    track: Arc<Mutex<SystemTrack>>,
 ) {
+    let is_system = source == "system_audio";
     let mut state = match ctx.create_state() {
         Ok(s) => s,
         Err(e) => {
             log::error!("[stt:{source}] failed to create whisper state: {e:?}");
+            if is_system {
+                while rx.recv().is_ok() {
+                    track.lock().unwrap().transcribed("", None);
+                }
+            }
             return;
         }
     };
 
     log::info!("[stt:{source}] inference loop ready");
     let mut sticky = StickyLanguage::default();
-
-    while let Ok(req) = rx.recv() {
-        if rms(&req.samples) < 0.008 {
-            continue;
-        }
-
-        let languages = transcription_languages(&db);
-        let language = match sticky.reuse(&req.session_id, req.start_sec, &languages) {
-            Some(code) => code,
-            None => {
-                let code = choose_language(&mut state, &req.samples, &languages).to_string();
-                sticky.remember(&req.session_id, req.start_sec, &code);
-                code
-            }
-        };
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 0 });
-        params.set_language(Some(&language));
-        params.set_audio_ctx(live_audio_ctx(req.samples.len()));
-        params.set_no_context(true);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_n_threads(available_threads());
-        params.set_suppress_nst(true);
-        params.set_suppress_blank(true);
-        params.set_no_speech_thold(0.6);
-
-        if let Err(e) = state.full(params, &req.samples) {
-            log::error!("[stt:{source}] inference error: {e:?}");
-            continue;
-        }
-
-        let n = match state.full_n_segments() {
-            Ok(n) => n,
-            Err(e) => { log::error!("[stt:{source}] {e:?}"); continue; }
-        };
-
-        let mut text = String::new();
-        for i in 0..n {
-            if let Ok(seg) = state.full_get_segment_text(i) {
-                text.push_str(&seg);
-            }
-        }
-
-        let Some(text) = text::clean(&text) else { continue };
-
-        let language = detect_language(&text).to_string();
-        let duration_sec = req.samples.len() as f64 / SAMPLE_RATE as f64;
-        let end_sec = req.start_sec + duration_sec;
-
-        log::info!(
-            "[stt:{source}] start={:.1}s \"{}\"",
-            req.start_sec,
-            text.chars().take(60).collect::<String>()
-        );
-
-        let speaker_name =
-            speakers::resolve_speaker_name(&db, &req.session_id, source, req.start_sec, end_sec);
-
-        let event = TranscriptSegmentEvent {
-            speaker_name: speaker_name.clone(),
-            session_id: req.session_id.clone(),
-            source: source.to_string(),
-            text: text.clone(),
-            language: language.clone(),
-            start_sec: req.start_sec,
-            end_sec,
-            audio_fp: req.audio_fp.clone(),
-        };
-
-        // Persist immediately — no waiting for the frontend poll.
-        let segment_id = uuid_v4();
-        let row = TranscriptSegmentRow {
-            segment_id,
-            session_id: req.session_id,
-            source: source.to_string(),
-            start_time_sec: req.start_sec,
-            end_time_sec: Some(end_sec),
-            text,
-            is_final: false, // upgraded to true after the final pass (M3 job)
-            model_id: Some(crate::stt::MODEL_ID.to_string()),
-            speaker_name,
-        };
-        if let Err(e) = save_transcript_segment(&db, &row) {
+    let publish = |t: Transcribed| {
+        if let Err(e) = save_transcript_segment(&db, &t.row) {
             log::error!("[stt:{source}] save_transcript_segment failed: {e}");
         }
+        segments_out.lock().unwrap().push(t.event);
+    };
+    let mut held: std::collections::VecDeque<(Instant, Transcribed)> = std::collections::VecDeque::new();
 
-        // Also put in segments_out for the live display poll.
-        segments_out.lock().unwrap().push(event);
+    loop {
+        let next = if held.is_empty() {
+            rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            rx.recv_timeout(HOLD_POLL)
+        };
+        let closed = matches!(next, Err(mpsc::RecvTimeoutError::Disconnected));
+
+        if let Ok(req) = next {
+            let session_id = req.session_id.clone();
+            let out = transcribe(source, &mut state, &mut sticky, &db, req);
+            if is_system {
+                track.lock().unwrap().transcribed(&session_id, out.as_ref().map(Transcribed::heard));
+                out.map(publish);
+            } else if let Some(t) = out {
+                held.push_back((Instant::now(), t));
+            }
+        }
+
+        let now = Instant::now();
+        while let Some((since, t)) = held.front() {
+            let track = track.lock().unwrap();
+            let ready = closed || now.duration_since(*since) >= MAX_HOLD || track.covers(t.event.end_sec, now);
+            if !ready {
+                break;
+            }
+            let echo = track.echoes(&t.event.session_id, &t.heard());
+            drop(track);
+            let (_, t) = held.pop_front().expect("front exists");
+            if echo {
+                log::info!("[stt:{source}] dropped speaker echo at {:.1}s", t.event.start_sec);
+            } else {
+                publish(t);
+            }
+        }
+
+        if closed {
+            break;
+        }
     }
 
     log::info!("[stt:{source}] inference loop exited");
+}
+
+fn transcribe(
+    source: &'static str,
+    state: &mut WhisperState,
+    sticky: &mut StickyLanguage,
+    db: &Database,
+    req: InferenceRequest,
+) -> Option<Transcribed> {
+    if rms(&req.samples) < 0.008 {
+        return None;
+    }
+
+    let languages = transcription_languages(db);
+    let language = match sticky.reuse(&req.session_id, req.start_sec, &languages) {
+        Some(code) => code,
+        None => {
+            let code = choose_language(state, &req.samples, &languages).to_string();
+            sticky.remember(&req.session_id, req.start_sec, &code);
+            code
+        }
+    };
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 0 });
+    params.set_language(Some(&language));
+    params.set_audio_ctx(live_audio_ctx(req.samples.len()));
+    params.set_no_context(true);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_n_threads(available_threads());
+    params.set_suppress_nst(true);
+    params.set_suppress_blank(true);
+    params.set_no_speech_thold(0.6);
+
+    if let Err(e) = state.full(params, &req.samples) {
+        log::error!("[stt:{source}] inference error: {e:?}");
+        return None;
+    }
+
+    let n = match state.full_n_segments() {
+        Ok(n) => n,
+        Err(e) => { log::error!("[stt:{source}] {e:?}"); return None; }
+    };
+
+    let mut text = String::new();
+    for i in 0..n {
+        if let Ok(seg) = state.full_get_segment_text(i) {
+            text.push_str(&seg);
+        }
+    }
+
+    let text = text::clean(&text)?;
+
+    let language = detect_language(&text).to_string();
+    let duration_sec = req.samples.len() as f64 / SAMPLE_RATE as f64;
+    let end_sec = req.start_sec + duration_sec;
+
+    log::info!(
+        "[stt:{source}] start={:.1}s \"{}\"",
+        req.start_sec,
+        text.chars().take(60).collect::<String>()
+    );
+
+    let speaker_name =
+        speakers::resolve_speaker_name(db, &req.session_id, source, req.start_sec, end_sec);
+
+    let event = TranscriptSegmentEvent {
+        speaker_name: speaker_name.clone(),
+        session_id: req.session_id.clone(),
+        source: source.to_string(),
+        text: text.clone(),
+        language,
+        start_sec: req.start_sec,
+        end_sec,
+    };
+    let row = TranscriptSegmentRow {
+        segment_id: uuid_v4(),
+        session_id: req.session_id,
+        source: source.to_string(),
+        start_time_sec: req.start_sec,
+        end_time_sec: Some(end_sec),
+        text,
+        is_final: false, // upgraded to true after the final pass (M3 job)
+        model_id: Some(crate::stt::MODEL_ID.to_string()),
+        speaker_name,
+    };
+    Some(Transcribed { event, row })
 }
 
 fn uuid_v4() -> String {
@@ -519,21 +606,6 @@ fn uuid_v4() -> String {
     nanos.hash(&mut h);
     thread_id.hash(&mut h);
     format!("{:016x}{:016x}", h.finish(), nanos as u64)
-}
-
-fn audio_fingerprint(samples: &[f32]) -> Vec<u8> {
-    const BUCKETS: usize = 16;
-    if samples.is_empty() {
-        return vec![0u8; BUCKETS];
-    }
-    let block = (samples.len() / BUCKETS).max(1);
-    let mut rms_vals = [0f32; BUCKETS];
-    for (i, chunk) in samples.chunks(block).take(BUCKETS).enumerate() {
-        let sum_sq: f32 = chunk.iter().map(|&s| s * s).sum();
-        rms_vals[i] = (sum_sq / chunk.len() as f32).sqrt();
-    }
-    let peak = rms_vals.iter().cloned().fold(0f32, f32::max).max(1e-6);
-    rms_vals.iter().map(|&v| ((v / peak) * 15.0).round() as u8).collect()
 }
 
 /// Setting key for the languages meetings are spoken in (comma-separated codes).

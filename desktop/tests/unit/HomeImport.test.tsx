@@ -21,13 +21,13 @@ import { fakeBackend } from "./fakeBackend";
 
 function renderHome(importAudio: unknown) {
   const onOpen = vi.fn();
-  const onDeleted = vi.fn();
+  const onChanged = vi.fn();
   const backend = fakeBackend({
     cmd_check_system_audio_permission: { state: "granted", message: "" },
     cmd_import_audio: importAudio,
   });
-  render(<HomeScreen sessions={[]} onOpen={onOpen} onDeleted={onDeleted} />);
-  return { backend, onOpen, onDeleted };
+  render(<HomeScreen sessions={[]} onOpen={onOpen} onChanged={onChanged} />);
+  return { backend, onOpen, onChanged };
 }
 
 afterEach(() => {
@@ -38,13 +38,13 @@ afterEach(() => {
 describe("HomeScreen: import audio", () => {
   it("opens the new meeting made from the chosen file", async () => {
     let finish: (v: unknown) => void = () => {};
-    const { onOpen, onDeleted } = renderHome(() => new Promise((r) => (finish = r)));
+    const { onOpen, onChanged } = renderHome(() => new Promise((r) => (finish = r)));
     await userEvent.click(screen.getByRole("button", { name: "Import audio" }));
     expect(screen.getByRole("button", { name: "Importing…" })).toBeDisabled();
 
     finish({ session_id: "imported-1" });
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith("imported-1"));
-    expect(onDeleted).toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Import audio" })).toBeEnabled();
   });
 

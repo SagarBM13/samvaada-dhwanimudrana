@@ -240,6 +240,11 @@ impl StreamVad {
         Some(utterance)
     }
 
+    /// Stream position, in samples, before which no future clip can start.
+    pub fn settled_sample(&self) -> usize {
+        self.segmenter.earliest_needed() * FRAME
+    }
+
     fn cut(&self, frames: Range<usize>) -> Utterance {
         let from = (frames.start - self.kept_from_frame) * FRAME;
         let to = ((frames.end - self.kept_from_frame) * FRAME).min(self.kept.len());

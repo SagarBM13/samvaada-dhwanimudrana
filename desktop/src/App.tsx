@@ -140,7 +140,7 @@ function Shell({ route, setRoute }: { route: Route; setRoute: (r: Route) => void
           </button>
         )}
         {route.name === "home" && (
-          <HomeScreen sessions={sessions} onOpen={(id) => setRoute({ name: "meeting", id })} onDeleted={reload} />
+          <HomeScreen sessions={sessions} onOpen={(id) => setRoute({ name: "meeting", id })} onChanged={reload} />
         )}
         {route.name === "meeting" &&
           (current ? (

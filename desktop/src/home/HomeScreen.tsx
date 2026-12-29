@@ -11,7 +11,7 @@ import "./HomeScreen.css";
 interface Props {
   sessions: SessionRecord[];
   onOpen: (sessionId: string) => void;
-  onDeleted: () => void;
+  onChanged: () => void;
 }
 
 function platform(): "macos" | "linux" | "windows" | "unknown" {
@@ -22,7 +22,7 @@ function platform(): "macos" | "linux" | "windows" | "unknown" {
   return "unknown";
 }
 
-export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
+export function HomeScreen({ sessions, onOpen, onChanged }: Props) {
   const recorder = useRecorder();
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<SearchResult[] | null>(null);
@@ -73,7 +73,7 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
     try {
       const imported = await ipc.importAudio();
       if (imported) {
-        onDeleted();
+        onChanged();
         onOpen(imported.session_id);
       }
     } catch (e) {
@@ -89,7 +89,7 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
       .catch(() => false);
     if (!ok) return;
     await ipc.deleteSession(s.session_id).catch(() => {});
-    onDeleted();
+    onChanged();
   };
 
   return (
@@ -124,7 +124,7 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
             startedAt={recorder.resumableSession.started_at}
             durationSec={recorder.resumableDurationSec}
             onContinue={() => void recorder.continueExisting().then((id) => id && onOpen(id))}
-            onDiscard={() => void recorder.discardExisting().then(onDeleted)}
+            onDiscard={() => void recorder.discardExisting().then(onChanged)}
           />
         )}
 
@@ -157,6 +157,7 @@ export function HomeScreen({ sessions, onOpen, onDeleted }: Props) {
                 snippet={snippets.get(s.session_id)}
                 onOpen={() => onOpen(s.session_id)}
                 onDelete={() => void remove(s)}
+                onRename={(title) => void ipc.renameSession(s.session_id, title).then(onChanged)}
               />
             ))}
           </section>
@@ -172,21 +173,54 @@ function NoteRow({
   snippet,
   onOpen,
   onDelete,
+  onRename,
 }: {
   session: SessionRecord;
   live: boolean;
   snippet?: string;
   onOpen: () => void;
   onDelete: () => void;
+  onRename: (title: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const startEditing = () => {
+    setDraft(session.title ?? "");
+    setEditing(true);
+  };
+  const finishEditing = (save: boolean) => {
+    setEditing(false);
+    const next = draft.trim();
+    if (save && next !== (session.title ?? "").trim()) onRename(next);
+  };
+
   return (
     <div className="note-row" data-testid="note-list-item">
-      <button className="note-row__line" onClick={onOpen}>
+      {editing && (
+        <input
+          className="note-row__title-input"
+          value={draft}
+          placeholder="New note"
+          maxLength={200}
+          autoFocus
+          aria-label="Meeting name"
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => finishEditing(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") finishEditing(true);
+            if (e.key === "Escape") finishEditing(false);
+          }}
+        />
+      )}
+      <button className="note-row__line" onClick={onOpen} onDoubleClick={live ? undefined : startEditing} tabIndex={editing ? -1 : 0}>
         <span className="note-row__avatar" aria-hidden="true">
           <NoteIcon />
         </span>
         <span className="note-row__text">
-          <span className="note-row__title">{meetingTitle(session)}</span>
+          <span className="note-row__title" style={editing ? { visibility: "hidden" } : undefined}>
+            {meetingTitle(session)}
+          </span>
           <span className={`note-row__subtitle ${live ? "is-live" : ""}`}>
             {live ? "Transcribing" : attendeeSummary(session.participants ?? [])}
           </span>
@@ -194,9 +228,12 @@ function NoteRow({
         </span>
         <span className="note-row__time">{timeOfDay(session.started_at)}</span>
       </button>
-      {!live && (
+      {!live && !editing && (
         <div className="note-row__menu">
-          <button className="note-row__menu-btn" onClick={onDelete} title="Delete note" aria-label="Delete note">
+          <button className="note-row__menu-btn" onClick={startEditing} title="Rename note" aria-label="Rename note">
+            <PencilIcon />
+          </button>
+          <button className="note-row__menu-btn note-row__menu-btn--danger" onClick={onDelete} title="Delete note" aria-label="Delete note">
             <TrashIcon />
           </button>
         </div>
@@ -227,6 +264,14 @@ function NoteIcon() {
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
       <rect x="3" y="2" width="10" height="12" rx="2" />
       <path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z" />
     </svg>
   );
 }
