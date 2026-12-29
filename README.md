@@ -1,6 +1,6 @@
 # SAMVIO
 
-[![Latest release](https://img.shields.io/github/v/release/SagarBM13/samvaada-dhwanimudrana)](https://github.com/SagarBM13/samvaada-dhwanimudrana/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/SagarBM13/samvio)](https://github.com/SagarBM13/samvio/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **AI Meeting Recorder** — *Every conversation has value.*
 
@@ -24,7 +24,7 @@ SAMVIO is an open-source, privacy-first meeting recorder for macOS, Windows and 
 
 ## Download
 
-Get the installer for your computer from the [latest release](https://github.com/SagarBM13/samvaada-dhwanimudrana/releases/latest): `.dmg` for Mac (Apple chip or Intel), `.exe` or `.msi` for Windows, and `.AppImage`, `.deb` or `.rpm` for Linux. The release page explains the one-time security warning shown while the app isn't signed yet.
+Get the installer for your computer from the [latest release](https://github.com/SagarBM13/samvio/releases/latest): `.dmg` for Mac (Apple chip or Intel), `.exe` or `.msi` for Windows, and `.AppImage`, `.deb` or `.rpm` for Linux. The release page explains the one-time security warning shown while the app isn't signed yet.
 
 ## Building from source
 
