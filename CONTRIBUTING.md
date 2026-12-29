@@ -4,7 +4,7 @@ Thanks for helping make SAMVIO better. Bug reports, ideas and code are all welco
 
 ## Reporting a bug or asking for a feature
 
-Open an [issue](https://github.com/SagarBM13/samvaada-dhwanimudrana/issues/new/choose) and pick the matching form. For a bug, say what you did, what you expected and what happened, and include your operating system and SAMVIO version (Settings shows it).
+Open an [issue](https://github.com/SagarBM13/samvio/issues/new/choose) and pick the matching form. For a bug, say what you did, what you expected and what happened, and include your operating system and SAMVIO version (Settings shows it).
 
 Security problems: please don't open a public issue. See [SECURITY.md](SECURITY.md).
 
