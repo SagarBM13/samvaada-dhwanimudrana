@@ -27,7 +27,7 @@ Examples of unacceptable behaviour:
 
 Project maintainers may remove, edit or reject comments, commits, code, issues and other contributions that do not follow this Code of Conduct, and may ban contributors for behaviour they deem inappropriate.
 
-To report unacceptable behaviour, contact the maintainers privately through [GitHub's private reporting](https://github.com/SagarBM13/samvaada-dhwanimudrana/security/advisories/new) or by message to [@SagarBM13](https://github.com/SagarBM13). All reports will be reviewed promptly and kept confidential.
+To report unacceptable behaviour, contact the maintainers privately through [GitHub's private reporting](https://github.com/SagarBM13/samvio/security/advisories/new) or by message to [@SagarBM13](https://github.com/SagarBM13). All reports will be reviewed promptly and kept confidential.
 
 ## Attribution
 
