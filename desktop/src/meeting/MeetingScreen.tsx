@@ -222,27 +222,29 @@ export function MeetingScreen({ session, onBack, onChanged }: Props) {
                 <PeopleIcon />
                 {attendeeSummary(session.participants ?? [])}
               </span>
-              {showGenerate && templates.length > 0 && (
-                <select
-                  className="template-select"
-                  value={templates.some((t) => t.id === template) ? template : ""}
-                  onChange={(e) => pickTemplate(e.target.value)}
-                  title="How the notes are laid out"
-                  aria-label="Notes template"
-                >
-                  <option value="">Auto layout</option>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              )}
               {showGenerate && (
-                <button className="btn btn--accent btn--md generate-btn" onClick={() => void generate()}>
-                  <SparkleIcon />
-                  {hasNotes ? "Regenerate" : generateLabel}
-                </button>
+                <div className="note-actions">
+                  {templates.length > 0 && (
+                    <select
+                      className="template-select"
+                      value={templates.some((t) => t.id === template) ? template : ""}
+                      onChange={(e) => pickTemplate(e.target.value)}
+                      title="How the notes are laid out"
+                      aria-label="Notes template"
+                    >
+                      <option value="">Auto layout</option>
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button className="btn btn--accent btn--md generate-btn" onClick={() => void generate()}>
+                    <SparkleIcon />
+                    {hasNotes ? "Regenerate" : generateLabel}
+                  </button>
+                </div>
               )}
             </div>
           </header>

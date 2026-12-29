@@ -17,47 +17,7 @@ interface TranscriptSegmentPayload {
   language: string;
   start_sec: number;
   end_sec: number;
-  audio_fp: number[];
   speaker_name: string | null;
-}
-
-/**
- * Hamming distance between two 16-bucket audio fingerprints.
- * Counts buckets where the quantised energy level differs.
- */
-function fpHamming(a: number[], b: number[]): number {
-  let diff = 0;
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (Math.abs(a[i]! - b[i]!) > 1) diff++;
-  }
-  return diff;
-}
-
-/**
- * Returns true when a segment is a bleed echo of the opposite source,
- * detected by comparing audio fingerprints.
- *
- * Two windows with Hamming distance ≤ 3 over 16 buckets contain the same
- * speech — one is the original capture, the other is bleed through speakers
- * or room acoustics. The segment that arrived earlier (lower start_time_sec)
- * is kept; the later one is dropped.
- */
-function isBleedDuplicate(
-  seg: TranscriptSegment,
-  existing: TranscriptSegment[],
-): boolean {
-  const fp = seg.audio_fp;
-  if (!fp) return false;
-  const oppositeSource =
-    seg.source === "microphone" ? "system_audio" : "microphone";
-  return existing.some(
-    (s) =>
-      s.source === oppositeSource &&
-      s.audio_fp !== undefined &&
-      s.start_time_sec <= seg.start_time_sec + 3 &&
-      Math.abs(s.start_time_sec - seg.start_time_sec) < 10 &&
-      fpHamming(s.audio_fp, fp) <= 3,
-  );
 }
 
 export function useTranscription(sessionId: string | null) {
@@ -111,11 +71,8 @@ export function useTranscription(sessionId: string | null) {
               end_time_sec: s.end_sec,
               text: s.text,
               is_final: true,
-              audio_fp: s.audio_fp,
               speaker_name: s.speaker_name,
-            }))
-            // Drop segments that are bleed echoes of the opposite source.
-            .filter((s) => !isBleedDuplicate(s, prev));
+            }));
 
           if (mapped.length === 0) return prev;
 

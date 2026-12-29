@@ -139,7 +139,21 @@ fn run_final_transcribe(
         }
     }
 
+    let rows = without_speaker_echoes(rows);
     replace_final_segments(db, session_id, &rows).map_err(|e| e.to_string())
+}
+
+/// Drops microphone lines that only repeat the far side heard through the speakers.
+fn without_speaker_echoes(rows: Vec<TranscriptSegmentRow>) -> Vec<TranscriptSegmentRow> {
+    let heard = |r: &TranscriptSegmentRow| crate::stt::bleed::Heard {
+        text: r.text.clone(),
+        start_sec: r.start_time_sec,
+        end_sec: r.end_time_sec.unwrap_or(r.start_time_sec),
+    };
+    let system: Vec<_> = rows.iter().filter(|r| r.source == "system_audio").map(heard).collect();
+    rows.into_iter()
+        .filter(|r| r.source != "microphone" || !crate::stt::bleed::is_echo(&heard(r), &system))
+        .collect()
 }
 
 /// Generate AI meeting notes for a session.
@@ -223,3 +237,37 @@ fn run_summarize(session_id: &str, db: &Database, local_ai: &LocalAi) -> Result<
 }
 
 
+
+#[cfg(test)]
+mod speaker_echo_tests {
+    use super::without_speaker_echoes;
+    use crate::storage::TranscriptSegmentRow;
+
+    fn row(source: &str, text: &str, start: f64, end: f64) -> TranscriptSegmentRow {
+        TranscriptSegmentRow {
+            segment_id: format!("{source}{start}"),
+            session_id: "m1".into(),
+            source: source.into(),
+            start_time_sec: start,
+            end_time_sec: Some(end),
+            text: text.into(),
+            is_final: true,
+            model_id: None,
+            speaker_name: None,
+        }
+    }
+
+    #[test]
+    fn final_transcript_keeps_one_copy_of_the_far_side() {
+        let rows = vec![
+            row("system_audio", "And how is little Lily doing?", 80.8, 84.0),
+            row("microphone", "And how is little Lily doing?", 80.8, 84.1),
+            row("microphone", "She is doing good.", 94.8, 96.5),
+        ];
+        let kept: Vec<_> = without_speaker_echoes(rows).into_iter().map(|r| (r.source, r.text)).collect();
+        assert_eq!(kept, vec![
+            ("system_audio".to_string(), "And how is little Lily doing?".to_string()),
+            ("microphone".to_string(), "She is doing good.".to_string()),
+        ]);
+    }
+}

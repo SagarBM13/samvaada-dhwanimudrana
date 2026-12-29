@@ -1,3 +1,4 @@
+pub mod bleed;
 pub mod processor;
 pub mod text;
 pub mod vad;
