@@ -568,13 +568,18 @@ const MAX_AUDIO_CTX: i32 = 1500;
 /// Headroom and floor that keep short clips from being cut off or garbled.
 const AUDIO_CTX_PAD: i32 = 64;
 const MIN_AUDIO_CTX: i32 = 256;
+/// The Metal backend aborts the process (`GGML_ASSERT(nb01 % 8 == 0)`) when an
+/// f16 row of the encoder context is not 8-byte aligned, so the frame count
+/// must be a multiple of 4; rounding to 8 keeps a margin.
+const AUDIO_CTX_ALIGN: i32 = 8;
 
 /// Encoder context for a live clip: sized to the clip instead of the full
 /// 30 s window, which makes short clips several times faster to encode.
 fn live_audio_ctx(sample_count: usize) -> i32 {
     let secs = sample_count as f64 / SAMPLE_RATE as f64;
     let frames = (secs * AUDIO_CTX_PER_SEC).ceil() as i32 + AUDIO_CTX_PAD;
-    frames.clamp(MIN_AUDIO_CTX, MAX_AUDIO_CTX)
+    let aligned = (frames + AUDIO_CTX_ALIGN - 1) / AUDIO_CTX_ALIGN * AUDIO_CTX_ALIGN;
+    aligned.clamp(MIN_AUDIO_CTX, MAX_AUDIO_CTX)
 }
 
 /// Seconds of a meeting after which a stream's language is detected again.
@@ -761,6 +766,17 @@ mod language_tests {
         assert_eq!(live_audio_ctx(rate), 256);
         assert_eq!(live_audio_ctx(rate * 8), 464);
         assert_eq!(live_audio_ctx(rate * 40), 1500);
+        assert_eq!(live_audio_ctx(rate * 47 / 10), 304);
+    }
+
+    #[test]
+    fn encoder_context_is_always_metal_aligned() {
+        for sample_count in (0..=SAMPLE_RATE * 40).step_by(SAMPLE_RATE / 100) {
+            let ctx = live_audio_ctx(sample_count);
+            assert_eq!(ctx % 4, 0, "audio_ctx {ctx} for {sample_count} samples is not a multiple of 4");
+            let needed = (sample_count as f64 / SAMPLE_RATE as f64 * 50.0).ceil() as i32 + 64;
+            assert!(ctx >= needed.min(1500), "audio_ctx {ctx} cuts off {sample_count} samples");
+        }
     }
 
     #[test]
